@@ -287,11 +287,11 @@ def _collect_nominal_windows(
     while len(states_list) < count:
         obs, _ = env.reset(seed=episode_seed_base + ep_idx)
         ep_idx += 1
-        # Advance a random warm-up prefix (0..25 steps) under nominal policy to diversify start states
-        warmup = int(rng.integers(0, 26))
+        # Advance a random warm-up prefix (0..65 steps) under nominal policy to sample mid-stride states
+        warmup = int(rng.integers(0, 66))
         healthy = True
         for _ in range(warmup):
-            act = np.clip(policy.act(obs) + rng.normal(0.0, 0.05, size=ACTION_DIM), -ACTION_CLIP_NOMINAL, ACTION_CLIP_NOMINAL)
+            act = np.clip(policy.act(obs) + rng.normal(0.0, 0.10, size=ACTION_DIM), -ACTION_CLIP_NOMINAL, ACTION_CLIP_NOMINAL)
             obs, _r, _t, _tr, _i = env.step(act)
             if float(obs[0]) < HEALTHY_Z_MIN + 0.04 or abs(float(obs[1])) > HEALTHY_ANGLE_MAX - 0.02:
                 healthy = False
@@ -300,14 +300,25 @@ def _collect_nominal_windows(
             continue
         qpos = env.unwrapped.data.qpos.copy()
         qvel = env.unwrapped.data.qvel.copy()
-        noise_sigma = 0.20 if float(rng.random()) < elevated_noise_prob else 0.06
+        is_perturbed = float(rng.random()) < elevated_noise_prob
+        if is_perturbed:
+            # In-envelope mid-stride stumble perturbation (strictly healthy at t=0) so nominal train/cal
+            # contains natural ~15-25% fall transitions whose outcome depends on dynamics + control actions.
+            tilt_sign = -1.0 if float(rng.random()) < 0.5 else 1.0
+            qpos[1] = max(float(qpos[1]), 0.88)
+            qpos[2] = float(np.clip(tilt_sign * rng.uniform(0.10, 0.175), -(HEALTHY_ANGLE_MAX - 0.02), HEALTHY_ANGLE_MAX - 0.02))
+            qvel[2] += tilt_sign * float(rng.uniform(0.9, 2.4))
+            env.unwrapped.set_state(qpos.copy(), qvel.copy())
+            obs = np.concatenate([qpos[1:], qvel]).astype(float)
+        noise_sigma = 0.30 if is_perturbed else 0.08
+        policy_gain = 0.5 if is_perturbed else 1.0
         seq_states = np.empty((horizon + 1, PHYSICAL_STATE_DIM), dtype=float)
         seq_actions = np.empty((horizon, ACTION_DIM), dtype=float)
         seq_states[0] = np.asarray(obs, dtype=float)
         cur_obs = np.asarray(obs, dtype=float)
         for step in range(horizon):
             act = np.clip(
-                policy.act(cur_obs) + rng.normal(0.0, noise_sigma, size=ACTION_DIM),
+                policy_gain * policy.act(cur_obs) + rng.normal(0.0, noise_sigma, size=ACTION_DIM),
                 -ACTION_CLIP_NOMINAL,
                 ACTION_CLIP_NOMINAL,
             )
@@ -373,7 +384,7 @@ def generate_hopper_spike_dataset(
         "n_test_boundary_combo": int(n_test_boundary_combo),
         "n_distractors": int(n_distractors),
         "policy_iters": int(policy_iters),
-        "version": 1,
+        "version": 2,
     }
     split_cache: Path | None = None
     if cache_dir is not None:
@@ -456,7 +467,8 @@ def generate_hopper_spike_dataset(
         test_act_a = np.empty((n_test_action_shift, horizon, ACTION_DIM), dtype=float)
         for idx, (qpos, qvel) in enumerate(act_snaps):
             scale = float(act_rng.uniform(1.35, 1.55))
-            act = np.clip(test_base_a[idx] * scale, -ACTION_CLIP_ENV, ACTION_CLIP_ENV)
+            bias = act_rng.uniform(-0.35, 0.35, size=(1, ACTION_DIM))
+            act = np.clip(test_base_a[idx] * scale + bias, -ACTION_CLIP_ENV, ACTION_CLIP_ENV)
             test_act_a[idx] = act
             test_act_s[idx] = _rollout_open_loop(env, qpos, qvel, act)
 

@@ -106,6 +106,10 @@ def test_hopper_spike_dataset_generation_is_deterministic_disjoint_and_in_range(
     boundary = ds1["judge_test_boundary_combo"]
     assert float(np.max(np.abs(boundary.actions))) <= ACTION_CLIP_NOMINAL + 1e-9
 
+    # Nominal train & calibration splits contain non-degenerate fall examples for safety probes
+    train_rate = float(ds1["model_train"].event_labels.mean())
+    assert 0.02 < train_rate < 0.60, f"expected informative nominal fall rate, got {train_rate}"
+
     # Zero calibration/test scenario-hash overlap
     overlap = split_overlap_report(ds1)
     assert overlap["overlap_count"] == 0
