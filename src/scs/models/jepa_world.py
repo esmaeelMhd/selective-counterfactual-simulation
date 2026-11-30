@@ -6,7 +6,7 @@ import copy
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import f1_score
+from sklearn.metrics import balanced_accuracy_score
 
 from scs.models.base import (
     EarlyStopping,
@@ -346,11 +346,11 @@ class LatentJEPAModel:
                 self.calibrators_.append(cal)
                 cal_probs = cal.predict_proba(col_scores)[:, 1]
                 best_thr = 0.5
-                best_f1 = -1.0
-                for thr in np.linspace(0.20, 0.80, 25):
-                    score = float(f1_score(col_true, cal_probs >= thr, zero_division=0))
-                    if score > best_f1:
-                        best_f1 = score
+                best_metric = -1.0
+                for thr in np.linspace(0.15, 0.85, 29):
+                    score = float(balanced_accuracy_score(col_true, cal_probs >= thr))
+                    if score > best_metric:
+                        best_metric = score
                         best_thr = float(thr)
                 thresholds[ev_idx] = best_thr
             else:
