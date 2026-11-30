@@ -92,6 +92,10 @@ def test_shared_encoder_rssm_ensemble_artifacts_and_latent_ood() -> None:
     assert np.allclose(art1.states, art2.states, atol=1e-5)
 
     # Encoded train latents work directly with LatentOODMahalanobisJudge
+    import pickle
+
+    restored = pickle.loads(pickle.dumps(m1))
+    assert restored.encode_trajectories(val).shape == (12, 11, 8)
     enc_tr = m1.encode_trajectories(train)
     assert enc_tr.shape == (40, 11, 8)
     judge = LatentOODMahalanobisJudge()
@@ -134,7 +138,11 @@ def test_latent_jepa_world_model_non_reconstructive_no_collapse_and_latent_ood()
     per_dim_std = enc_tr.reshape(-1, 8).std(axis=0)
     assert float(np.mean(per_dim_std)) > 0.05
 
-    # Works cleanly with LatentOODMahalanobisJudge
+    # Works cleanly with LatentOODMahalanobisJudge and multiprocessing pickle round-trip
+    import pickle
+
+    restored_jepa = pickle.loads(pickle.dumps(jepa))
+    assert restored_jepa.encode_trajectories(val).shape == (12, 11, 8)
     judge = LatentOODMahalanobisJudge()
     tr_ctx = JudgeContext(batch=train, artifacts=RolloutArtifacts(states=None, latents=enc_tr), encoded_latents=enc_tr)
     ev_ctx = JudgeContext(batch=val, artifacts=art)

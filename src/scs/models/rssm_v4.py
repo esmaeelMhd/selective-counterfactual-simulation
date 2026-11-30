@@ -80,33 +80,33 @@ class SharedEncoderRSSMEnsemble:
         return np.concatenate([actions, disturbances], axis=-1).astype(np.float32)
 
     def _build_module(self, state_dim: int, control_dim: int):
-        torch, nn = _require_torch()
-
-        class _RSSMEnsembleNet(nn.Module):
-            def __init__(self, s_dim: int, u_dim: int, z_dim: int, h_dim: int, members: int) -> None:
-                super().__init__()
-                self.encoder = nn.Sequential(
-                    nn.Linear(s_dim, h_dim),
+        _torch, nn = _require_torch()
+        z_dim = self.latent_dim
+        h_dim = self.hidden_dim
+        return nn.ModuleDict(
+            {
+                "encoder": nn.Sequential(
+                    nn.Linear(state_dim, h_dim),
                     nn.LayerNorm(h_dim),
                     nn.SiLU(),
                     nn.Linear(h_dim, h_dim),
                     nn.LayerNorm(h_dim),
                     nn.SiLU(),
                     nn.Linear(h_dim, 2 * z_dim),
-                )
-                self.decoder = nn.Sequential(
+                ),
+                "decoder": nn.Sequential(
                     nn.Linear(z_dim, h_dim),
                     nn.LayerNorm(h_dim),
                     nn.SiLU(),
                     nn.Linear(h_dim, h_dim),
                     nn.LayerNorm(h_dim),
                     nn.SiLU(),
-                    nn.Linear(h_dim, s_dim),
-                )
-                self.transitions = nn.ModuleList(
+                    nn.Linear(h_dim, state_dim),
+                ),
+                "transitions": nn.ModuleList(
                     [
                         nn.Sequential(
-                            nn.Linear(z_dim + u_dim, h_dim),
+                            nn.Linear(z_dim + control_dim, h_dim),
                             nn.LayerNorm(h_dim),
                             nn.SiLU(),
                             nn.Linear(h_dim, h_dim),
@@ -114,22 +114,25 @@ class SharedEncoderRSSMEnsemble:
                             nn.SiLU(),
                             nn.Linear(h_dim, z_dim),
                         )
-                        for _ in range(members)
+                        for _ in range(self.n_members)
                     ]
-                )
-                self.z_dim = z_dim
+                ),
+            }
+        )
 
-            def encode_params(self, states):
-                out = self.encoder(states)
-                mean, log_std = torch.chunk(out, 2, dim=-1)
-                log_std = torch.clamp(log_std, -4.0, 1.0)
-                return mean, log_std
+    @staticmethod
+    def _encode_params(net, states):
+        torch, _nn = _require_torch()
+        out = net["encoder"](states)
+        mean, log_std = torch.chunk(out, 2, dim=-1)
+        log_std = torch.clamp(log_std, -4.0, 1.0)
+        return mean, log_std
 
-            def step_member(self, member_idx: int, z, u):
-                delta = self.transitions[member_idx](torch.cat([z, u], dim=-1))
-                return z + delta
-
-        return _RSSMEnsembleNet(state_dim, control_dim, self.latent_dim, self.hidden_dim, self.n_members)
+    @staticmethod
+    def _step_member(net, member_idx: int, z, u):
+        torch, _nn = _require_torch()
+        delta = net["transitions"][member_idx](torch.cat([z, u], dim=-1))
+        return z + delta
 
     def fit(self, train: TrajectoryBatch) -> None:
         torch, _nn = _require_torch()
@@ -185,13 +188,13 @@ class SharedEncoderRSSMEnsemble:
                 u_win = u_b[:, t0 : t0 + k_steps, :]
 
                 optimizer.zero_grad()
-                mean_all, log_std_all = net.encode_params(s_win)
+                mean_all, log_std_all = self._encode_params(net, s_win)
                 std_all = torch.exp(log_std_all)
                 eps = torch.randn_like(std_all)
                 z_post = mean_all + std_all * eps
 
                 # Reconstruction + KL at all window steps
-                recon_post = net.decoder(z_post)
+                recon_post = net["decoder"](z_post)
                 loss_recon = torch.mean((recon_post - s_win) ** 2)
                 kl = -0.5 * torch.mean(1.0 + 2.0 * log_std_all - mean_all**2 - std_all**2)
 
@@ -203,8 +206,8 @@ class SharedEncoderRSSMEnsemble:
                     z_cur = z_post[:, 0, :]
                     member_loss = torch.tensor(0.0, dtype=torch.float32)
                     for step in range(k_steps):
-                        z_cur = net.step_member(m, z_cur, u_win[:, step, :])
-                        pred_s = net.decoder(z_cur)
+                        z_cur = self._step_member(net, m, z_cur, u_win[:, step, :])
+                        pred_s = net["decoder"](z_cur)
                         s_err = torch.mean(w_m[:, :, 0] * torch.mean((pred_s - s_win[:, step + 1, :]) ** 2, dim=-1, keepdim=True))
                         z_err = torch.mean(w_m[:, :, 0] * torch.mean((z_cur - target_means[:, step + 1, :]) ** 2, dim=-1, keepdim=True))
                         member_loss = member_loss + s_err + self.latent_consistency_weight * z_err
@@ -245,7 +248,7 @@ class SharedEncoderRSSMEnsemble:
         self.net_.eval()
         s_norm = ((np.asarray(batch.states, dtype=np.float32) - self.state_mean_) / self.state_std_)
         with torch.no_grad():
-            mean, _ = self.net_.encode_params(torch.tensor(s_norm, dtype=torch.float32))
+            mean, _ = self._encode_params(self.net_, torch.tensor(s_norm, dtype=torch.float32))
             return mean.numpy().astype(float)
 
     def predict_rollout_artifacts(
@@ -274,16 +277,16 @@ class SharedEncoderRSSMEnsemble:
         member_states = np.empty((self.n_members, batch_size, horizon + 1, state_dim), dtype=float)
 
         with torch.no_grad():
-            z0, _ = self.net_.encode_params(s0_norm)
+            z0, _ = self._encode_params(self.net_, s0_norm)
             z0_np = z0.numpy().astype(float)
             for m in range(self.n_members):
                 z_cur = z0
                 member_latents[m, :, 0, :] = z0_np
                 member_states[m, :, 0, :] = initial_states
                 for step in range(horizon):
-                    z_cur = self.net_.step_member(m, z_cur, u_norm[:, step, :])
+                    z_cur = self._step_member(self.net_, m, z_cur, u_norm[:, step, :])
                     member_latents[m, :, step + 1, :] = z_cur.numpy().astype(float)
-                    decoded = self.net_.decoder(z_cur).numpy().astype(float) * self.state_std_ + self.state_mean_
+                    decoded = self.net_["decoder"](z_cur).numpy().astype(float) * self.state_std_ + self.state_mean_
                     if project is not None:
                         decoded = np.asarray(project(step, decoded), dtype=float)
                     member_states[m, :, step + 1, :] = decoded
