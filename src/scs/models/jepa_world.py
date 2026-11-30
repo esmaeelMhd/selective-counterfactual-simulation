@@ -28,6 +28,14 @@ def _require_torch():
     return torch, nn, F
 
 
+def scale_invariant_latent_loss(pred, target):
+    """Relative latent MSE normalized by target variance so early stopping ignores embedding scale growth."""
+    torch, _nn, F = _require_torch()
+    mse = F.mse_loss(pred, target)
+    denom = target.var(unbiased=False) + 1e-4
+    return mse / denom
+
+
 class LatentJEPAModel:
     """Non-reconstructive latent JEPA predictor ensemble + frozen-encoder safety probe.
 
@@ -44,18 +52,19 @@ class LatentJEPAModel:
         n_members: int = 5,
         latent_dim: int = 16,
         hidden_dim: int = 64,
-        epochs: int = 60,
-        probe_epochs: int = 50,
+        epochs: int = 80,
+        probe_epochs: int = 60,
         learning_rate: float = 2e-3,
         probe_lr: float = 3e-3,
-        ema_decay: float = 0.99,
+        ema_decay: float = 0.96,
         var_weight: float = 1.0,
         cov_weight: float = 0.1,
-        rollout_horizon: int = 8,
+        rollout_horizon: int = 10,
+        windows_per_epoch: int = 3,
         batch_size: int = 32,
         validation_fraction: float = 0.15,
         check_every: int = 5,
-        patience: int = 4,
+        patience: int = 5,
     ) -> None:
         if n_members < 2:
             raise ValueError("jepa_latent requires at least 2 predictor members")
@@ -71,6 +80,7 @@ class LatentJEPAModel:
         self.var_weight = float(var_weight)
         self.cov_weight = float(cov_weight)
         self.rollout_horizon = int(rollout_horizon)
+        self.windows_per_epoch = max(1, int(windows_per_epoch))
         self.batch_size = int(batch_size)
         self.validation_fraction = float(validation_fraction)
         self.check_every = int(check_every)
@@ -215,55 +225,57 @@ class LatentJEPAModel:
         )
 
         # Phase 1: Self-supervised multi-step JEPA latent prediction + VICReg
+        min_early_stop_epoch = min(self.epochs, max(10, self.epochs // 3))
         for epoch in range(self.epochs):
             encoder.train()
             predictors.train()
-            order = rng.permutation(n_fit)
-            for start in range(0, n_fit, self.batch_size):
-                idx = order[start : start + self.batch_size]
-                idx_t = torch.tensor(idx, dtype=torch.long)
-                s_b = s_fit[idx_t]
-                u_b = u_fit[idx_t]
-                max_t0 = max(1, horizon - k_steps + 1)
-                t0 = int(rng.integers(0, max_t0))
-                s_win = s_b[:, t0 : t0 + k_steps + 1, :]
-                u_win = u_b[:, t0 : t0 + k_steps, :]
+            for _win_pass in range(self.windows_per_epoch):
+                order = rng.permutation(n_fit)
+                for start in range(0, n_fit, self.batch_size):
+                    idx = order[start : start + self.batch_size]
+                    idx_t = torch.tensor(idx, dtype=torch.long)
+                    s_b = s_fit[idx_t]
+                    u_b = u_fit[idx_t]
+                    max_t0 = max(1, horizon - k_steps + 1)
+                    t0 = int(rng.integers(0, max_t0))
+                    s_win = s_b[:, t0 : t0 + k_steps + 1, :]
+                    u_win = u_b[:, t0 : t0 + k_steps, :]
 
-                optimizer.zero_grad()
-                z_online_all = encoder(s_win)
-                with torch.no_grad():
-                    z_target_all = target_encoder(s_win)
+                    optimizer.zero_grad()
+                    z_online_all = encoder(s_win)
+                    with torch.no_grad():
+                        z_target_all = target_encoder(s_win)
 
-                pred_loss = torch.tensor(0.0, dtype=torch.float32)
-                for m in range(self.n_members):
-                    w_m = member_weights[m, idx_t][:, None]
-                    z_cur = z_online_all[:, 0, :]
-                    m_loss = torch.tensor(0.0, dtype=torch.float32)
-                    for step in range(k_steps):
-                        z_cur = z_cur + predictors[m](torch.cat([z_cur, u_win[:, step, :]], dim=-1))
-                        step_err = F.smooth_l1_loss(z_cur, z_target_all[:, step + 1, :], reduction="none").mean(dim=-1, keepdim=True)
-                        m_loss = m_loss + torch.mean(w_m * step_err)
-                    pred_loss = pred_loss + m_loss / k_steps
-                pred_loss = pred_loss / self.n_members
+                    pred_loss = torch.tensor(0.0, dtype=torch.float32)
+                    for m in range(self.n_members):
+                        w_m = member_weights[m, idx_t][:, None]
+                        z_cur = z_online_all[:, 0, :]
+                        m_loss = torch.tensor(0.0, dtype=torch.float32)
+                        for step in range(k_steps):
+                            z_cur = z_cur + predictors[m](torch.cat([z_cur, u_win[:, step, :]], dim=-1))
+                            step_err = F.smooth_l1_loss(z_cur, z_target_all[:, step + 1, :], reduction="none").mean(dim=-1, keepdim=True)
+                            m_loss = m_loss + torch.mean(w_m * step_err)
+                        pred_loss = pred_loss + m_loss / k_steps
+                    pred_loss = pred_loss / self.n_members
 
-                reg_loss = self._vicreg_reg(z_online_all, self.var_weight, self.cov_weight)
-                loss = pred_loss + reg_loss
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(list(encoder.parameters()) + list(predictors.parameters()), 2.0)
-                optimizer.step()
+                    reg_loss = self._vicreg_reg(z_online_all, self.var_weight, self.cov_weight)
+                    loss = pred_loss + reg_loss
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(list(encoder.parameters()) + list(predictors.parameters()), 2.0)
+                    optimizer.step()
 
-                with torch.no_grad():
-                    for p_on, p_tgt in zip(encoder.parameters(), target_encoder.parameters(), strict=True):
-                        p_tgt.data.mul_(self.ema_decay).add_(p_on.data, alpha=1.0 - self.ema_decay)
+                    with torch.no_grad():
+                        for p_on, p_tgt in zip(encoder.parameters(), target_encoder.parameters(), strict=True):
+                            p_tgt.data.mul_(self.ema_decay).add_(p_on.data, alpha=1.0 - self.ema_decay)
 
-            if (epoch + 1) % self.check_every == 0 or epoch + 1 == self.epochs:
+            if (epoch + 1) >= min_early_stop_epoch and ((epoch + 1) % self.check_every == 0 or epoch + 1 == self.epochs):
                 encoder.eval()
                 predictors.eval()
                 with torch.no_grad():
                     z_val_true = target_encoder(s_val)
                     z_val_roll = self._rollout_latents_torch(s_val[:, 0, :], u_val)
                     z_val_mean = z_val_roll.mean(dim=0)
-                    val_pred_err = float(F.smooth_l1_loss(z_val_mean[:, 1:, :], z_val_true[:, 1:, :]).item())
+                    val_pred_err = float(scale_invariant_latent_loss(z_val_mean[:, 1:, :], z_val_true[:, 1:, :]).item())
                     # Penalize collapsed embeddings during early stopping selection
                     val_std = float(encoder(s_val).reshape(-1, self.latent_dim).std(dim=0).mean().item())
                     val_score = val_pred_err + max(0.0, 0.5 - val_std)
@@ -301,7 +313,7 @@ class LatentJEPAModel:
         y_probe = torch.cat([y_step_t, y_step_t], dim=0)
         pos_rate = float(np.clip(y_step_np.mean(), 1e-3, 1.0 - 1e-3))
         pos_weight = torch.tensor([(1.0 - pos_rate) / pos_rate], dtype=torch.float32)
-        loss_fn = nn.BCEWithLogitsLoss(pos_weight=torch.clamp(pos_weight, 1.0, 10.0))
+        loss_fn = nn.BCEWithLogitsLoss(pos_weight=torch.clamp(pos_weight, 1.0, 2.5))
         probe_opt = torch.optim.AdamW(probe.parameters(), lr=self.probe_lr, weight_decay=1e-4)
 
         n_probe = x_probe.shape[0]

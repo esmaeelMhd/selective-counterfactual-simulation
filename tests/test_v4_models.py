@@ -118,11 +118,12 @@ def test_latent_jepa_world_model_non_reconstructive_no_collapse_and_latent_ood()
         n_members=3,
         latent_dim=8,
         hidden_dim=24,
-        epochs=10,
-        probe_epochs=12,
+        epochs=25,
+        probe_epochs=15,
         rollout_horizon=4,
     )
     jepa.fit(train)
+    assert jepa.selected_epochs_ is not None and jepa.selected_epochs_ >= 10
     art = predict_artifacts_compat(jepa, val.states[:, 0, :], val.actions, val.disturbances, n_samples=3)
     assert art.states is None
     assert art.latents is not None and art.latents.shape == (12, 11, 8)
@@ -140,6 +141,14 @@ def test_latent_jepa_world_model_non_reconstructive_no_collapse_and_latent_ood()
 
     # Works cleanly with LatentOODMahalanobisJudge and multiprocessing pickle round-trip
     import pickle
+    import torch
+    from scs.models.jepa_world import scale_invariant_latent_loss
+
+    z_a = torch.randn(4, 5, 8)
+    z_b = z_a + 0.1 * torch.randn(4, 5, 8)
+    loss_1 = float(scale_invariant_latent_loss(z_b, z_a))
+    loss_3 = float(scale_invariant_latent_loss(3.0 * z_b, 3.0 * z_a))
+    assert np.isclose(loss_1, loss_3, rtol=1e-2)
 
     restored_jepa = pickle.loads(pickle.dumps(jepa))
     assert restored_jepa.encode_trajectories(val).shape == (12, 11, 8)

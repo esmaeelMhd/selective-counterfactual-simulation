@@ -54,8 +54,8 @@ model_runtime:
   mlp_max_iter: 200
   latent_dim: 16
   hidden_dim: 64
-  rollout_horizon: 8
+  rollout_horizon: 10
   batch_size: 32
   rssm_epochs: 60
-  jepa_epochs: 60
-  jepa_probe_epochs: 50
+  jepa_epochs: 80
+  jepa_probe_epochs: 60
