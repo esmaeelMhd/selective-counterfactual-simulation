@@ -104,7 +104,7 @@ Primary v3 artifacts:
 
 ### Earlier Benchmark Releases (`v1.1` / `v2`)
 
-Historical `v1.1` and `v2` evidence remains preserved and reproducible (`docs/v2/figures/event_risk_vs_rmse_public.png`, `docs/v2/event_risk_failure_gallery.md`, `results/public_benchmark_run/`). Those earlier runs were underpowered synthetic prototypes that motivated the powered, pre-registered `v3.0` protocol above.
+Historical `v1.1` and `v2` evidence remains preserved and reproducible (`docs/v2/figures/event_risk_vs_rmse_public.png`, `docs/v2/event_risk_failure_gallery.md`, `results/public_benchmark_run/`). Those earlier runs established a benchmark prototype, not a robust calibrated-refusal method claim: RMSE can look near-neutral while event-risk remains a failure mode — in short, calibrated refusal is target-dependent and not reliable for event-risk — motivating the powered, pre-registered `v3.0` BSM1 protocol above.
 
 ## What is not claimed
 
