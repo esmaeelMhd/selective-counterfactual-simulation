@@ -1,0 +1,74 @@
+{
+  "config_path": "configs/v3/stage_b.yaml",
+  "diagnostics": {
+    "support_only_bad_event_far_005_ensemble": 0.471,
+    "uncertainty_only_bad_event_far_005_ensemble": 0.066
+  },
+  "git_commit": "692e15ae6f9f5c664439519cb959485372a16335",
+  "git_dirty": false,
+  "output_png": "docs/v3/figures/stage_b_hero.png",
+  "protocol_sha256": "3c0005b254f6fd2c536246e57a9056971bac2f337aa29c1cf8817c036ef0f1e9",
+  "q1_bad_rmse": {
+    "0.05": {
+      "bad_share": 0.7625750000000001,
+      "bootstrap_high": 0.774025,
+      "bootstrap_low": 0.7277374999999999,
+      "interval_width": 0.04628750000000004,
+      "mean_margin": 0.7529999999999999,
+      "mean_relative_margin": 0.9779220779220779
+    },
+    "0.10": {
+      "bad_share": 0.7625750000000001,
+      "bootstrap_high": 0.75538125,
+      "bootstrap_low": 0.728,
+      "interval_width": 0.027381250000000024,
+      "mean_margin": 0.7422500000000001,
+      "mean_relative_margin": 0.9760026298487838
+    }
+  },
+  "q2_bad_event": {
+    "0.05": {
+      "bad_share": 0.26539999999999997,
+      "bootstrap_high": 0.13752499999999998,
+      "bootstrap_low": -0.03193125000000001,
+      "interval_width": 0.16945624999999997,
+      "mean_margin": 0.06275,
+      "mean_relative_margin": 0.23545966228893056
+    },
+    "0.10": {
+      "bad_share": 0.26539999999999997,
+      "bootstrap_high": 0.10406249999999992,
+      "bootstrap_low": -0.015381250000000003,
+      "interval_width": 0.11944374999999992,
+      "mean_margin": 0.0425,
+      "mean_relative_margin": 0.15653775322283614
+    }
+  },
+  "q3_event_guard": {
+    "0.05": {
+      "ci_high_vs_primary": 0.10012534677627555,
+      "ci_high_vs_simple": 0.10507557752555348,
+      "ci_low_vs_primary": -0.10289940332913552,
+      "ci_low_vs_simple": -0.10638476816964115,
+      "guard_far": 0.1899778022396919,
+      "margin_vs_primary": -0.001977802239691906,
+      "margin_vs_simple": -0.0039778022396919025,
+      "primary_far": 0.188,
+      "room_for_q3": true,
+      "simple_far": 0.186
+    },
+    "0.10": {
+      "ci_high_vs_primary": 0.04271695442313142,
+      "ci_high_vs_simple": 0.08399363067916911,
+      "ci_low_vs_primary": -0.07939723030647773,
+      "ci_low_vs_simple": -0.06550814068604223,
+      "guard_far": 0.23546555209560133,
+      "margin_vs_primary": -0.021965552095601307,
+      "margin_vs_simple": 0.004534447904398692,
+      "primary_far": 0.21350000000000002,
+      "room_for_q3": true,
+      "simple_far": 0.24
+    }
+  },
+  "results_csv": "results/v3/stage_b/stage_b_results.csv"
+}
