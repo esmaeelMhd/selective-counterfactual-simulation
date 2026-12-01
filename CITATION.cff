@@ -1,11 +1,21 @@
 cff-version: 1.2.0
 title: "Selective Counterfactual Simulation Benchmark"
-message: "If you use this benchmark, please cite this repository."
+message: "If you use this benchmark or its pre-registered BSM1 confirmatory results, please cite this repository."
 type: software
 authors:
-  - name: "Selective Counterfactual Simulation contributors"
+  - name: "Esmaeel"
+    alias: "esmaeelMhd"
 repository-code: "https://github.com/esmaeelMhd/selective-counterfactual-simulation"
-abstract: "A benchmark prototype for testing whether learned dynamical simulators know when to refuse counterfactual predictions."
+abstract: "A pre-registered selective-prediction and refusal benchmark for learned dynamical simulators and action-conditioned world models under counterfactual intervention shift, evaluating trajectory error (bad_rmse) versus operational limit-violation events (bad_event) on ODE systems and the partially observed 136-state BSM1 wastewater benchmark."
+keywords:
+  - world-models
+  - selective-prediction
+  - abstention
+  - counterfactual-simulation
+  - uncertainty-quantification
+  - out-of-distribution
+  - bsm1
+  - benchmark
 license: MIT
-version: "v1.1-public-benchmark"
-date-released: "2026-06-23"
+version: "v3.0"
+date-released: "2026-12-01"
