@@ -1,9 +1,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import numpy as np
+
+
+@runtime_checkable
+class SafetySystem(Protocol):
+    """Optional protocol for systems emitting native safety/event labels."""
+
+    system_id: str
+    state_dim: int
+    action_dim: int
+    disturbance_dim: int
+    event_names: tuple[str, ...]
+    has_full_state_invariants: bool
+    physical_state_mask: np.ndarray | None
+
+    def evaluate_events(self, states: np.ndarray) -> np.ndarray:
+        """Return trajectory-level boolean event flags with shape ``(batch, n_events)``."""
+
+    def evaluate_step_events(self, states: np.ndarray) -> np.ndarray:
+        """Return step-level boolean event flags with shape ``(batch, horizon + 1, n_events)``."""
 
 
 class DynamicalSystem(Protocol):
@@ -76,6 +95,9 @@ class TrajectoryBatch:
     split: str
     system_id: str
     measured_history: np.ndarray | None = None
+    event_labels: np.ndarray | None = None
+    event_names: tuple[str, ...] | None = None
+    step_events: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if self.states.ndim != 3:
@@ -102,6 +124,28 @@ class TrajectoryBatch:
                 raise ValueError("measured_history must have shape (n, window, n_measured)")
             if not np.isfinite(history).all():
                 raise ValueError("measured_history contains non-finite values")
+        n_events: int | None = None
+        if self.event_labels is not None:
+            labels = np.asarray(self.event_labels, dtype=bool)
+            object.__setattr__(self, "event_labels", labels)
+            if labels.ndim != 2 or labels.shape[0] != n or labels.shape[1] < 1:
+                raise ValueError("event_labels must have shape (n, n_events)")
+            n_events = int(labels.shape[1])
+        if self.step_events is not None:
+            steps = np.asarray(self.step_events, dtype=bool)
+            object.__setattr__(self, "step_events", steps)
+            if steps.ndim != 3 or steps.shape[0] != n or steps.shape[1] != state_horizon or steps.shape[2] < 1:
+                raise ValueError("step_events must have shape (n, horizon + 1, n_events)")
+            if n_events is not None and steps.shape[2] != n_events:
+                raise ValueError("step_events event count must match event_labels")
+            n_events = int(steps.shape[2])
+        if self.event_names is not None:
+            names = tuple(str(name) for name in self.event_names)
+            object.__setattr__(self, "event_names", names)
+            if not names or any(not name for name in names):
+                raise ValueError("event_names must contain non-empty strings")
+            if n_events is not None and len(names) != n_events:
+                raise ValueError("event_names length must match event_labels/step_events")
         if not np.isfinite(self.states).all():
             raise ValueError("states contain non-finite values")
         if not np.isfinite(self.actions).all():
