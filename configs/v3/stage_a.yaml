@@ -1,7 +1,7 @@
 # Exploratory Stage A settings. Not the confirmatory freeze.
 stage: A
 label: exploratory
-event_config: configs/v2/v2_event_targets.yaml
+event_config: configs/v3/ode_events.yaml
 
 systems:
   - two_tank

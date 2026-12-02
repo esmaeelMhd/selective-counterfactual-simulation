@@ -214,7 +214,7 @@ def test_stage_a_runs_with_the_torch_models(tmp_path) -> None:
     config = {
         "stage": "A",
         "label": "exploratory",
-        "event_config": "configs/v2/v2_event_targets.yaml",
+        "event_config": "configs/v3/ode_events.yaml",
         "systems": ["two_tank"],
         "models": ["hold_last", "linear_narx", "lstm_world", "ensemble_lstm", "recurrent_world"],
         "learned_models": ["lstm_world", "ensemble_lstm", "recurrent_world"],

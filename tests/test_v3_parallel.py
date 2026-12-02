@@ -214,7 +214,7 @@ def test_run_v3_stage_parallel_matches_sequential_across_seeds_and_ensembles(tmp
     pytest.importorskip("timesim")
     from scs.experiments.v3 import run_v3_stage
 
-    cfg = _tiny_v3_ode_config("configs/v2/v2_event_targets.yaml")
+    cfg = _tiny_v3_ode_config("configs/v3/ode_events.yaml")
     cfg_path = tmp_path / "tiny_stage_a.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
@@ -305,7 +305,7 @@ def test_v3_run_cli_accepts_workers_flag(tmp_path: Path) -> None:
     )
     assert "--workers" in help_proc.stdout
 
-    cfg = _tiny_v3_ode_config("configs/v2/v2_event_targets.yaml")
+    cfg = _tiny_v3_ode_config("configs/v3/ode_events.yaml")
     cfg["models"] = ["hold_last", "linear_narx", "mlp_state_space", "ensemble_mlp"]
     cfg["learned_models"] = ["mlp_state_space", "ensemble_mlp"]
     cfg_path = tmp_path / "cli_stage.yaml"
