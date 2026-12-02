@@ -277,3 +277,186 @@ def build_stage_b_hero_figure(
         m_path.parent.mkdir(parents=True, exist_ok=True)
         m_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return summary
+
+
+def build_event_aware_figure(
+    event_aware_csv: str | Path = "results/v3/stage_b_event_aware/event_aware_results.csv",
+    conformal_csv: str | Path = "results/v3/stage_b_event_aware/conformal_split_abstention.csv",
+    stage_b_csv: str | Path = "results/v3/stage_b/stage_b_results.csv",
+    output_png: str | Path = "docs/v3/figures/stage_b_event_aware.png",
+) -> dict[str, Any]:
+    """Render 3-panel post-freeze diagnostic comparing target-aligned event refusal against Stage B."""
+    ea = pd.read_csv(Path(event_aware_csv))
+    conf = pd.read_csv(Path(conformal_csv))
+    sb = pd.read_csv(Path(stage_b_csv))
+    sb_ev = sb[(sb["eligible"] == True) & (sb["badness_target"] == "bad_event")].copy()
+    combined = pd.concat(
+        [
+            sb_ev[["seed", "model_id", "coverage", "judge_id", "false_accept_rate"]],
+            ea[["seed", "model_id", "coverage", "judge_id", "false_accept_rate"]],
+        ],
+        ignore_index=True,
+    )
+
+    coverages = [0.05, 0.10, 0.25, 0.50, 0.75]
+    x_pos = np.arange(len(coverages), dtype=float)
+    x_labels = ["5%", "10%", "25%", "50%", "75%"]
+
+    plt.rcParams.update(
+        {
+            "font.family": "DejaVu Sans",
+            "font.size": 9.3,
+            "axes.titlesize": 10.2,
+            "axes.labelsize": 9.3,
+            "xtick.labelsize": 8.6,
+            "ytick.labelsize": 8.6,
+            "legend.fontsize": 8.0,
+        }
+    )
+    fig, axes = plt.subplots(1, 3, figsize=(15.4, 4.75), gridspec_kw={"width_ratios": [1.12, 1.0, 1.08]})
+    fig.patch.set_facecolor("white")
+
+    # Panel (a): ensemble_lstm bad_event risk-coverage (frozen global vs. target-aligned)
+    ax_a = axes[0]
+    ax_a.set_facecolor("#FAFAFA")
+    ax_a.axvspan(-0.35, 1.35, color="#EAF2F8", alpha=0.85, zorder=0)
+    ax_a.axvline(1.35, color="#95A5A6", linestyle=":", linewidth=1.0, zorder=1)
+    ens = combined[combined["model_id"] == "ensemble_lstm"]
+    panel_a_series = [
+        ("random_baseline", "Random baseline", "#4D4D4D", "--", "o", 1.7),
+        ("calibration_selected_candidate_ranker", "Stage B calibrated ranker", "#7F8C8D", ":", "s", 1.8),
+        ("uncertainty_only", "Global uncertainty (136-state)", "#D95F02", "--", "^", 1.9),
+        ("event_margin_only", "Effluent boundary margin", "#B9770E", "-.", "P", 1.9),
+        ("event_vote_entropy", "Ensemble event-vote entropy", "#7570B3", ":", "v", 1.9),
+        ("effluent_uncertainty_only", "Effluent-only uncertainty", "#1B9E77", "-", "D", 2.1),
+        ("conformal_event_margin", "Conformal event margin", "#145A32", "-", "o", 2.5),
+    ]
+    for j_id, label, color, ls, marker, lw in panel_a_series:
+        sub = ens[ens["judge_id"] == j_id]
+        ys = [float(sub[np.isclose(sub["coverage"], c)]["false_accept_rate"].mean()) for c in coverages]
+        ax_a.plot(x_pos, ys, label=label, color=color, linestyle=ls, marker=marker, linewidth=lw, markersize=5.0, zorder=3)
+    ax_a.annotate(
+        "0.001 @ 5%, 0.008 @ 10%, 0.074 @ 25%",
+        xy=(1.0, 0.008),
+        xytext=(1.55, 0.018),
+        fontsize=7.6,
+        fontweight="bold",
+        color="#145A32",
+        arrowprops={"arrowstyle": "->", "color": "#145A32", "lw": 1.1},
+    )
+    ax_a.set_title("(a) Target-Aligned Refusal (ensemble_lstm)", fontweight="bold", pad=10)
+    ax_a.set_xlabel("Coverage (accepted share)")
+    ax_a.set_ylabel("Event False-Accept Rate (FAR)")
+    ax_a.set_xticks(x_pos)
+    ax_a.set_xticklabels(x_labels)
+    ax_a.set_xlim(-0.35, 4.35)
+    ax_a.set_ylim(-0.015, 0.43)
+    ax_a.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+    ax_a.spines["top"].set_visible(False)
+    ax_a.spines["right"].set_visible(False)
+    ax_a.legend(
+        loc="upper left",
+        ncol=2,
+        columnspacing=0.9,
+        handlelength=1.8,
+        frameon=True,
+        facecolor="white",
+        framealpha=0.92,
+        edgecolor="#DCE1E5",
+        fontsize=7.0,
+    )
+
+    # Panel (b): Deterministic lstm_world vs. ensemble_lstm (why epistemic scaling is required)
+    ax_b = axes[1]
+    ax_b.set_facecolor("#FAFAFA")
+    ax_b.axvspan(-0.35, 1.35, color="#EAF2F8", alpha=0.85, zorder=0)
+    ax_b.axvline(1.35, color="#95A5A6", linestyle=":", linewidth=1.0, zorder=1)
+    lstm = combined[combined["model_id"] == "lstm_world"]
+    panel_b_series = [
+        (lstm, "random_baseline", "Random (lstm_world)", "#4D4D4D", "--", "o", 1.6),
+        (lstm, "event_margin_only", "Margin only (deterministic LSTM)", "#C0392B", "-", "^", 2.1),
+        (lstm, "conformal_event_margin", "Unstudentized conformal (LSTM)", "#E67E22", ":", "s", 2.0),
+        (ens, "event_margin_only", "Margin only (ensemble mean)", "#B9770E", "-.", "P", 1.9),
+        (ens, "conformal_event_margin", "Studentized conformal (ensemble)", "#145A32", "-", "o", 2.5),
+    ]
+    for frame, j_id, label, color, ls, marker, lw in panel_b_series:
+        sub = frame[frame["judge_id"] == j_id]
+        ys = [float(sub[np.isclose(sub["coverage"], c)]["false_accept_rate"].mean()) for c in coverages]
+        ax_b.plot(x_pos, ys, label=label, color=color, linestyle=ls, marker=marker, linewidth=lw, markersize=5.0, zorder=3)
+    ax_b.set_title("(b) Margin Alone Needs Epistemic Scaling", fontweight="bold", pad=10)
+    ax_b.set_xlabel("Coverage (accepted share)")
+    ax_b.set_ylabel("Event False-Accept Rate (FAR)")
+    ax_b.set_xticks(x_pos)
+    ax_b.set_xticklabels(x_labels)
+    ax_b.set_xlim(-0.35, 4.35)
+    ax_b.set_ylim(-0.015, 0.43)
+    ax_b.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+    ax_b.spines["top"].set_visible(False)
+    ax_b.spines["right"].set_visible(False)
+    ax_b.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="#DCE1E5", fontsize=7.2)
+
+    # Panel (c): 90% split-conformal abstention FAR by shift regime
+    ax_c = axes[2]
+    ax_c.set_facecolor("#FAFAFA")
+    splits = [
+        ("judge_test_dry_holdout", "Dry\nholdout"),
+        ("judge_test_dry_control", "Dry\ncontrol"),
+        ("judge_test_rain", "Rain\nnominal"),
+        ("judge_test_rain_control", "Rain +\ncontrol"),
+    ]
+    bar_x = np.arange(len(splits), dtype=float)
+    width = 0.36
+    ens_fars, ens_covs, lstm_fars, lstm_covs = [], [], [], []
+    for sp, _ in splits:
+        e_sub = conf[(conf["model_id"] == "ensemble_lstm") & (conf["split"] == sp)]
+        l_sub = conf[(conf["model_id"] == "lstm_world") & (conf["split"] == sp)]
+        ens_fars.append(float(e_sub["false_accept_rate"].dropna().mean()))
+        ens_covs.append(float(e_sub["coverage"].mean()))
+        lstm_fars.append(float(l_sub["false_accept_rate"].dropna().mean()))
+        lstm_covs.append(float(l_sub["coverage"].mean()))
+
+    bars_e = ax_c.bar(bar_x - width / 2, ens_fars, width, label="ensemble_lstm (studentized)", color="#1B9E77", zorder=3)
+    bars_l = ax_c.bar(bar_x + width / 2, lstm_fars, width, label="lstm_world (unstudentized)", color="#C0392B", alpha=0.85, zorder=3)
+    ax_c.axhline(0.10, color="#2C3E50", linestyle="--", linewidth=1.2, zorder=4, label="Nominal alpha = 0.10")
+    for bar, cov in zip(bars_e, ens_covs, strict=True):
+        ax_c.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.008, f"{cov:.0%}\ncov", ha="center", va="bottom", fontsize=7.1, color="#145A32")
+    for bar, cov in zip(bars_l, lstm_covs, strict=True):
+        ax_c.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.008, f"{cov:.0%}\ncov", ha="center", va="bottom", fontsize=7.1, color="#922B21")
+
+    ax_c.set_title("(c) 90% Split-Conformal Abstention by Shift", fontweight="bold", pad=10)
+    ax_c.set_xticks(bar_x)
+    ax_c.set_xticklabels([lbl for _, lbl in splits])
+    ax_c.set_ylabel("Empirical Accepted FAR (bar labels = coverage)")
+    ax_c.set_ylim(0.0, 0.41)
+    ax_c.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+    ax_c.spines["top"].set_visible(False)
+    ax_c.spines["right"].set_visible(False)
+    ax_c.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="#DCE1E5", fontsize=7.2)
+
+    fig.text(
+        0.5,
+        0.008,
+        "Post-freeze exploratory diagnostic on the same 10 Stage B BSM1 seeds (2,000 test scenarios/seed, calibrated on dry weather only)",
+        ha="center",
+        va="bottom",
+        fontsize=7.8,
+        color="#566573",
+    )
+    fig.tight_layout(rect=(0.0, 0.04, 1.0, 0.99))
+
+    out_png = Path(output_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=300)
+    plt.close(fig)
+    return {
+        "output_png": str(out_png),
+        "ensemble_conformal_far_005": float(
+            ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.05))]["false_accept_rate"].mean()
+        ),
+        "ensemble_conformal_far_010": float(
+            ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.10))]["false_accept_rate"].mean()
+        ),
+        "ensemble_conformal_far_025": float(
+            ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.25))]["false_accept_rate"].mean()
+        ),
+    }

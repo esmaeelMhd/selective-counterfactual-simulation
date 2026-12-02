@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scs.reports.v3_plots import build_stage_b_hero_figure
+from scs.reports.v3_plots import build_event_aware_figure, build_stage_b_hero_figure
 
 
 def test_build_stage_b_hero_figure_writes_png_and_verified_manifest(tmp_path: Path) -> None:
@@ -31,3 +31,12 @@ def test_build_stage_b_hero_figure_writes_png_and_verified_manifest(tmp_path: Pa
     assert manifest["q3_event_guard"]["0.10"]["margin_vs_primary"] == pytest.approx(-0.0220, abs=1e-3)
     assert manifest["diagnostics"]["support_only_bad_event_far_005_ensemble"] == pytest.approx(0.4710, abs=1e-3)
     assert manifest["diagnostics"]["uncertainty_only_bad_event_far_005_ensemble"] == pytest.approx(0.0660, abs=1e-3)
+
+
+def test_build_event_aware_figure_writes_png_and_matches_diagnostic_far(tmp_path: Path) -> None:
+    png_path = tmp_path / "stage_b_event_aware.png"
+    summary = build_event_aware_figure(output_png=png_path)
+    assert png_path.is_file() and png_path.stat().st_size > 10_000
+    assert summary["ensemble_conformal_far_005"] == pytest.approx(0.0010, abs=1e-3)
+    assert summary["ensemble_conformal_far_010"] == pytest.approx(0.0080, abs=1e-3)
+    assert summary["ensemble_conformal_far_025"] == pytest.approx(0.0744, abs=1e-3)
