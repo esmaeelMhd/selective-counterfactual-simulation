@@ -504,9 +504,25 @@ def summarize_event_aware_results(
             "seeds_with_accepts": int(len(valid_far)),
         }
 
+    alpha = (
+        float(conformal_df["alpha"].iloc[0])
+        if ("alpha" in conformal_df.columns and not conformal_df.empty)
+        else 0.10
+    )
+    provenance: dict[str, Any] = {}
+    if not stage_b_df.empty:
+        if "git_commit" in stage_b_df.columns:
+            provenance["stage_b_git_commit"] = str(stage_b_df["git_commit"].iloc[0])
+        if "git_dirty" in stage_b_df.columns:
+            provenance["stage_b_git_dirty"] = bool(stage_b_df["git_dirty"].iloc[0])
+        if "protocol_sha256" in stage_b_df.columns:
+            provenance["stage_b_protocol_sha256"] = str(stage_b_df["protocol_sha256"].iloc[0])
+
     return {
         "label": "post_freeze_exploratory_diagnostic",
+        "alpha": alpha,
         "models": list(ELIGIBLE_MODELS),
+        "provenance": provenance,
         "by_judge": by_judge,
         "by_model_judge": by_model_judge,
         "conformal_90_abstention": conformal_by_split,

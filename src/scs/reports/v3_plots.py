@@ -158,10 +158,24 @@ def build_stage_b_hero_figure(
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
 
-    # Crisp annotations on Panels (a) and (b)
+    # Data-driven annotations on Panels (a) and (b)
+    rmse_05 = elig[(elig["badness_target"] == "bad_rmse") & np.isclose(elig["coverage"], 0.05)]
+    prim_rmse_05 = float(
+        rmse_05[rmse_05["judge_id"] == "calibration_selected_candidate_ranker"]["false_accept_rate"].mean()
+    )
+    ev_05 = elig[(elig["badness_target"] == "bad_event") & np.isclose(elig["coverage"], 0.05)]
+    sup_ev_05_all = float(ev_05[ev_05["judge_id"] == "support_only"]["false_accept_rate"].mean())
+    rand_ev_05_all = float(ev_05[ev_05["judge_id"] == "random_baseline"]["false_accept_rate"].mean())
+    ev_25 = elig[(elig["badness_target"] == "bad_event") & np.isclose(elig["coverage"], 0.25)]
+    prim_ev_25_all = float(
+        ev_25[ev_25["judge_id"] == "calibration_selected_candidate_ranker"]["false_accept_rate"].mean()
+    )
+    q1_rel_label = f"-{100.0 * q1_map['0.05']['mean_relative_margin']:.1f}% FAR\nat 5% cov"
+    support_backfire_label = f"support_only backfires\n({sup_ev_05_all:.3f} vs {rand_ev_05_all:.3f} random)"
+
     axes[0].annotate(
-        "-97.8% FAR\nat 5% cov",
-        xy=(0.0, 0.017),
+        q1_rel_label,
+        xy=(0.0, prim_rmse_05),
         xytext=(0.75, 0.24),
         fontsize=8.2,
         fontweight="bold",
@@ -169,8 +183,8 @@ def build_stage_b_hero_figure(
         arrowprops={"arrowstyle": "->", "color": "#1B4F72", "lw": 1.1},
     )
     axes[1].annotate(
-        "support_only backfires\n(0.465 vs 0.267 random)",
-        xy=(0.0, 0.4645),
+        support_backfire_label,
+        xy=(0.0, sup_ev_05_all),
         xytext=(1.55, 0.435),
         fontsize=8.0,
         fontweight="bold",
@@ -179,7 +193,7 @@ def build_stage_b_hero_figure(
     )
     axes[1].annotate(
         "All judges >= random\nby 25% coverage",
-        xy=(2.0, 0.278),
+        xy=(2.0, prim_ev_25_all),
         xytext=(2.05, 0.095),
         fontsize=8.0,
         color="#34495E",
@@ -189,13 +203,30 @@ def build_stage_b_hero_figure(
     # Panel (c): Forest plot of confirmatory Q1, Q2, Q3 margins with 95% bootstrap CIs
     ax_c = axes[2]
     ax_c.set_facecolor("#FAFAFA")
+
+    def _pass_primary(entry: dict[str, float]) -> bool:
+        return (
+            entry["mean_margin"] >= 0.05
+            and entry["mean_relative_margin"] >= 0.10
+            and entry["bootstrap_low"] > 0.0
+        )
+
+    def _pass_q3(entry: dict[str, float | bool]) -> bool:
+        return (
+            bool(entry["room_for_q3"])
+            and float(entry["margin_vs_primary"]) >= 0.05
+            and float(entry["ci_low_vs_primary"]) > 0.0
+            and float(entry["margin_vs_simple"]) >= 0.05
+            and float(entry["ci_low_vs_simple"]) > 0.0
+        )
+
     forest_items = [
-        ("Q1: bad_rmse @ 5%", q1_map["0.05"]["mean_margin"], q1_map["0.05"]["bootstrap_low"], q1_map["0.05"]["bootstrap_high"], True),
-        ("Q1: bad_rmse @ 10%", q1_map["0.10"]["mean_margin"], q1_map["0.10"]["bootstrap_low"], q1_map["0.10"]["bootstrap_high"], True),
-        ("Q2: bad_event @ 5%", q2_map["0.05"]["mean_margin"], q2_map["0.05"]["bootstrap_low"], q2_map["0.05"]["bootstrap_high"], False),
-        ("Q2: bad_event @ 10%", q2_map["0.10"]["mean_margin"], q2_map["0.10"]["bootstrap_low"], q2_map["0.10"]["bootstrap_high"], False),
-        ("Q3: guard vs prim @ 5%", q3_map["0.05"]["margin_vs_primary"], q3_map["0.05"]["ci_low_vs_primary"], q3_map["0.05"]["ci_high_vs_primary"], False),
-        ("Q3: guard vs prim @ 10%", q3_map["0.10"]["margin_vs_primary"], q3_map["0.10"]["ci_low_vs_primary"], q3_map["0.10"]["ci_high_vs_primary"], False),
+        ("Q1: bad_rmse @ 5%", q1_map["0.05"]["mean_margin"], q1_map["0.05"]["bootstrap_low"], q1_map["0.05"]["bootstrap_high"], _pass_primary(q1_map["0.05"])),
+        ("Q1: bad_rmse @ 10%", q1_map["0.10"]["mean_margin"], q1_map["0.10"]["bootstrap_low"], q1_map["0.10"]["bootstrap_high"], _pass_primary(q1_map["0.10"])),
+        ("Q2: bad_event @ 5%", q2_map["0.05"]["mean_margin"], q2_map["0.05"]["bootstrap_low"], q2_map["0.05"]["bootstrap_high"], _pass_primary(q2_map["0.05"])),
+        ("Q2: bad_event @ 10%", q2_map["0.10"]["mean_margin"], q2_map["0.10"]["bootstrap_low"], q2_map["0.10"]["bootstrap_high"], _pass_primary(q2_map["0.10"])),
+        ("Q3: guard vs prim @ 5%", q3_map["0.05"]["margin_vs_primary"], q3_map["0.05"]["ci_low_vs_primary"], q3_map["0.05"]["ci_high_vs_primary"], _pass_q3(q3_map["0.05"])),
+        ("Q3: guard vs prim @ 10%", q3_map["0.10"]["margin_vs_primary"], q3_map["0.10"]["ci_low_vs_primary"], q3_map["0.10"]["ci_high_vs_primary"], _pass_q3(q3_map["0.10"])),
     ]
     y_pos = np.arange(len(forest_items))[::-1]
     ax_c.axvline(0.0, color="#4D4D4D", linewidth=1.1, zorder=1)
@@ -271,6 +302,10 @@ def build_stage_b_hero_figure(
             "support_only_bad_event_far_005_ensemble": sup_ev_05_ens,
             "uncertainty_only_bad_event_far_005_ensemble": unc_ev_05_ens,
         },
+        "annotations": {
+            "q1_rel_far_005_label": q1_rel_label,
+            "support_backfire_label": support_backfire_label,
+        },
     }
     if manifest_path is not None:
         m_path = Path(manifest_path)
@@ -335,9 +370,19 @@ def build_event_aware_figure(
         sub = ens[ens["judge_id"] == j_id]
         ys = [float(sub[np.isclose(sub["coverage"], c)]["false_accept_rate"].mean()) for c in coverages]
         ax_a.plot(x_pos, ys, label=label, color=color, linestyle=ls, marker=marker, linewidth=lw, markersize=5.0, zorder=3)
+    conf_005 = float(
+        ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.05))]["false_accept_rate"].mean()
+    )
+    conf_010 = float(
+        ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.10))]["false_accept_rate"].mean()
+    )
+    conf_025 = float(
+        ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.25))]["false_accept_rate"].mean()
+    )
+    ea_annotation_label = f"{conf_005:.3f} @ 5%, {conf_010:.3f} @ 10%, {conf_025:.3f} @ 25%"
     ax_a.annotate(
-        "0.001 @ 5%, 0.008 @ 10%, 0.074 @ 25%",
-        xy=(1.0, 0.008),
+        ea_annotation_label,
+        xy=(1.0, conf_010),
         xytext=(1.55, 0.018),
         fontsize=7.6,
         fontweight="bold",
@@ -450,13 +495,8 @@ def build_event_aware_figure(
     plt.close(fig)
     return {
         "output_png": str(out_png),
-        "ensemble_conformal_far_005": float(
-            ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.05))]["false_accept_rate"].mean()
-        ),
-        "ensemble_conformal_far_010": float(
-            ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.10))]["false_accept_rate"].mean()
-        ),
-        "ensemble_conformal_far_025": float(
-            ens[(ens["judge_id"] == "conformal_event_margin") & (np.isclose(ens["coverage"], 0.25))]["false_accept_rate"].mean()
-        ),
+        "annotation_label": ea_annotation_label,
+        "ensemble_conformal_far_005": conf_005,
+        "ensemble_conformal_far_010": conf_010,
+        "ensemble_conformal_far_025": conf_025,
     }

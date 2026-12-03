@@ -10,10 +10,12 @@ import numpy as np
 from sklearn.linear_model import Ridge
 
 from scs.data.generate import generate_dataset
+from scs.metrics.selective import risk_coverage_curve
 from scs.metrics.trajectory import mae, rmse
 from scs.models.base import flatten_supervised
 from scs.models.user_model import UserSimulatorModel
 from scs.systems.base import TrajectoryBatch
+from scs.validators.support import SupportDistance
 
 
 class DampedLinearUserModel(UserSimulatorModel):
@@ -33,7 +35,9 @@ class DampedLinearUserModel(UserSimulatorModel):
         initial_state: np.ndarray,
         actions: np.ndarray,
         disturbances: np.ndarray,
+        history: np.ndarray | None = None,
     ) -> np.ndarray:
+        del history
         initial_state, actions, disturbances = self.validate_inputs(initial_state, actions, disturbances)
         states = np.empty((len(actions) + 1, len(initial_state)), dtype=float)
         states[0] = initial_state
@@ -58,17 +62,42 @@ def run_example(output: str | Path) -> dict[str, object]:
     )
     model = DampedLinearUserModel()
     model.fit(dataset["train"])
+    support = SupportDistance()
+    support.fit(dataset["train"])
+
     rows = []
     for split in ["id_test", "ood_action_magnitude", "ood_inflow_spike", "ood_combined"]:
         batch = dataset[split]
         for idx in range(batch.n_trajectories):
             pred = model.predict_rollout(batch.states[idx, 0], batch.actions[idx], batch.disturbances[idx])
             truth = batch.states[idx]
-            rows.append({"split": split, "rmse": rmse(pred, truth), "mae": mae(pred, truth)})
+            rows.append(
+                {
+                    "split": split,
+                    "rmse": rmse(pred, truth),
+                    "mae": mae(pred, truth),
+                    "support_score": support.score(batch.actions[idx], batch.disturbances[idx]),
+                }
+            )
+
+    errors = np.array([row["rmse"] for row in rows], dtype=float)
+    support_scores = np.array([row["support_score"] for row in rows], dtype=float)
+    id_errors = np.array([row["rmse"] for row in rows if row["split"] == "id_test"], dtype=float)
+    bad_threshold = float(max(2.0 * np.quantile(id_errors, 0.95), 1e-6))
+
+    rng = np.random.default_rng(17)
+    support_curve = risk_coverage_curve(errors, support_scores, bad_threshold, [0.10, 0.25])
+    random_curve = risk_coverage_curve(errors, rng.random(len(errors)), bad_threshold, [0.10, 0.25])
     summary = {
         "model_id": model.model_id,
         "n_scenarios": len(rows),
-        "rmse_mean": float(np.mean([row["rmse"] for row in rows])),
+        "rmse_mean": float(np.mean(errors)),
+        "bad_threshold": bad_threshold,
+        "bad_share": float(np.mean(errors > bad_threshold)),
+        "support_far_at_10": float(support_curve.loc[support_curve["coverage"] == 0.10, "false_accept_rate"].iloc[0]),
+        "random_far_at_10": float(random_curve.loc[random_curve["coverage"] == 0.10, "false_accept_rate"].iloc[0]),
+        "support_far_at_25": float(support_curve.loc[support_curve["coverage"] == 0.25, "false_accept_rate"].iloc[0]),
+        "random_far_at_25": float(random_curve.loc[random_curve["coverage"] == 0.25, "false_accept_rate"].iloc[0]),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
@@ -79,7 +108,11 @@ def main() -> None:
     parser.add_argument("--output", default="results/custom_model_example")
     args = parser.parse_args()
     summary = run_example(args.output)
-    print(f"{summary['model_id']} rmse_mean={summary['rmse_mean']:.6f}")
+    print(
+        f"{summary['model_id']} rmse_mean={summary['rmse_mean']:.6f} "
+        f"support_far@10%={summary['support_far_at_10']:.3f} "
+        f"random_far@10%={summary['random_far_at_10']:.3f}"
+    )
 
 
 if __name__ == "__main__":

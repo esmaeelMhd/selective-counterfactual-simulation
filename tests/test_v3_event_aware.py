@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from scs.experiments.event_aware import (
@@ -11,6 +12,7 @@ from scs.experiments.event_aware import (
     compute_event_aware_scores,
     effluent_peaks,
     split_conformal_quantile,
+    summarize_event_aware_results,
 )
 from scs.systems.bsm1 import EFFLUENT_LIMITS, MEASURED_NAMES, STATE_DIM, effluent_measurements
 
@@ -107,3 +109,60 @@ def test_bad_event_from_peaks_marks_nonfinite_bad() -> None:
     pred_p = np.array([[5.0, 19.0, 50.0, 10.0, 5.0], [5.0, 19.0, 50.0, 10.0, 5.0]])
     out = bad_event_from_peaks(true_p, pred_p, LIMITS, finite_mask=np.array([False, True]))
     assert out.tolist() == [True, True]
+
+
+def test_summarize_event_aware_results_includes_provenance() -> None:
+    ea_df = pd.DataFrame(
+        [
+            {
+                "seed": 0,
+                "model_id": "ensemble_lstm",
+                "coverage": 0.05,
+                "judge_id": "conformal_event_margin",
+                "false_accept_rate": 0.01,
+                "random_far": 0.25,
+                "absolute_margin": 0.24,
+            }
+        ]
+    )
+    conf_df = pd.DataFrame(
+        [
+            {
+                "seed": 0,
+                "model_id": "ensemble_lstm",
+                "split": "all",
+                "alpha": 0.10,
+                "n_scenarios": 100,
+                "accepted_count": 40,
+                "coverage": 0.40,
+                "false_accept_rate": 0.12,
+                "split_bad_share": 0.25,
+            }
+        ]
+    )
+    sb_df = pd.DataFrame(
+        [
+            {
+                "seed": 0,
+                "model_id": "ensemble_lstm",
+                "eligible": True,
+                "badness_target": "bad_event",
+                "coverage": 0.05,
+                "judge_id": "random_baseline",
+                "false_accept_rate": 0.25,
+                "random_far": 0.25,
+                "absolute_margin": 0.0,
+                "git_commit": "692e15ae6f9f5c664439519cb959485372a16335",
+                "git_dirty": False,
+                "protocol_sha256": "3c0005b254f6fd2c536246e57a9056971bac2f337aa29c1cf8817c036ef0f1e9",
+            }
+        ]
+    )
+    summary = summarize_event_aware_results(ea_df, conf_df, sb_df, bootstrap_samples=20, bootstrap_seed=7)
+    assert summary["alpha"] == pytest.approx(0.10)
+    assert summary["provenance"]["stage_b_git_commit"] == "692e15ae6f9f5c664439519cb959485372a16335"
+    assert summary["provenance"]["stage_b_git_dirty"] is False
+    assert (
+        summary["provenance"]["stage_b_protocol_sha256"]
+        == "3c0005b254f6fd2c536246e57a9056971bac2f337aa29c1cf8817c036ef0f1e9"
+    )

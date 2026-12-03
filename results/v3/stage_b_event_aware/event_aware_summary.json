@@ -1,4 +1,5 @@
 {
+  "alpha": 0.1,
   "by_judge": {
     "calibration_selected_candidate_ranker": {
       "0.05": {
@@ -1088,5 +1089,10 @@
   "models": [
     "lstm_world",
     "ensemble_lstm"
-  ]
+  ],
+  "provenance": {
+    "stage_b_git_commit": "692e15ae6f9f5c664439519cb959485372a16335",
+    "stage_b_git_dirty": false,
+    "stage_b_protocol_sha256": "3c0005b254f6fd2c536246e57a9056971bac2f337aa29c1cf8817c036ef0f1e9"
+  }
 }
