@@ -16,7 +16,11 @@ def main() -> None:
     parser.add_argument("--manifest", default="docs/v3/figures/stage_b_hero_manifest.json")
     parser.add_argument("--event-aware-results", default="results/v3/stage_b_event_aware/event_aware_results.csv")
     parser.add_argument("--conformal-results", default="results/v3/stage_b_event_aware/conformal_split_abstention.csv")
-    parser.add_argument("--event-aware-output", default="docs/v3/figures/stage_b_event_aware.png")
+    parser.add_argument(
+        "--event-aware-output",
+        default=None,
+        help="Output PNG for the event-aware figure (defaults to sibling 'stage_b_event_aware.png' of --output).",
+    )
     args = parser.parse_args()
 
     summary = build_stage_b_hero_figure(
@@ -28,11 +32,16 @@ def main() -> None:
     print(f"wrote {summary['output_png']} (commit={summary['git_commit'][:7]}, protocol={summary['protocol_sha256'][:12]})")
 
     if Path(args.event_aware_results).is_file() and Path(args.conformal_results).is_file():
+        event_aware_output = (
+            args.event_aware_output
+            if args.event_aware_output is not None
+            else str(Path(args.output).with_name("stage_b_event_aware.png"))
+        )
         diag = build_event_aware_figure(
             event_aware_csv=args.event_aware_results,
             conformal_csv=args.conformal_results,
             stage_b_csv=args.results,
-            output_png=args.event_aware_output,
+            output_png=event_aware_output,
         )
         print(f"wrote {diag['output_png']} (ensemble conformal FAR@5%={diag['ensemble_conformal_far_005']:.4f})")
 

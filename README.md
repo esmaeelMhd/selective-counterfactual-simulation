@@ -13,7 +13,7 @@ Given a dynamical simulator trained on nominal trajectories, we ask it counterfa
 
 Across a pre-registered benchmark on the 136-state **BSM1** wastewater treatment plant (10 seeds, 2,000 shifted scenarios/seed; full-state open-loop rollouts evaluated on 5 regulated effluent compliance limits with full-state judge signals withheld), we find two complementary results:
 
-1. **Frozen confirmatory Stage B:** Trajectory-level refusal eliminates **97.8%** of `bad_rmse` false accepts at 5% coverage (**Q1: YES**), yet fails on operational compliance-limit events (**Q2: NO**, **Q3: NO**). Action/input distance (`support_only`) actively backfires on `bad_event` (`0.465` vs. `0.267` random), and by 25% coverage every Stage B judge underperforms random ranking.
+1. **Frozen confirmatory Stage B:** Trajectory-level refusal eliminates **97.8%** of `bad_rmse` false accepts at 5% coverage (**Q1: YES**), yet fails on operational compliance-limit events (**Q2: NO**, **Q3: NO**). Action/input distance (`support_only`) actively backfires on `bad_event` (`0.465` vs. `0.267` random, 2-model mean), and by 25% coverage every Stage B judge underperforms random ranking.
 2. **Post-freeze event-aware diagnostic:** Restricting epistemic spread to the 5 regulated effluent peaks (`effluent_uncertainty_only`) cuts `ensemble_lstm` `bad_event` FAR @ 5% from `0.066` to `0.018`, and combining effluent boundary margin with effluent epistemic spread (`conformal_event_margin`) cuts it to **`0.001` @ 5%**, **`0.008` @ 10%**, and **`0.074` @ 25%**. Margin alone fails on deterministic `lstm_world` (`0.264`–`0.273` @ 5%), and fixed-threshold 90% dry-calibrated split-conformal abstention still exceeds its nominal `0.10` error rate under unseen rain + control shift (`0.196` FAR).
 
 ![v3 Stage B BSM1 confirmatory results](docs/v3/figures/stage_b_hero.png)
@@ -38,38 +38,59 @@ Evaluating four event-aware refusal signals on the exact same 10 Stage B seeds a
 | Model | Refusal Judge (`bad_event`) | FAR @ 5% | FAR @ 10% | FAR @ 25% | FAR @ 50% |
 |---|---|---:|---:|---:|---:|
 | `ensemble_lstm` | `random_baseline` | `0.249` | `0.258` | `0.259` | `0.261` |
-| `ensemble_lstm` | Stage B `support_only` | `0.471` | `0.435` | `0.341` | `0.255` |
-| `ensemble_lstm` | Stage B `calibration_selected_candidate_ranker` | `0.188` | `0.214` | `0.262` | `0.268` |
+| `ensemble_lstm` | Stage B `support_only` | `0.471` | `0.435` | `0.341` | `0.249` |
+| `ensemble_lstm` | Stage B `calibration_selected_candidate_ranker` | `0.188` | `0.214` | `0.262` | `0.283` |
 | `ensemble_lstm` | Stage B `uncertainty_only` (136-state) | `0.066` | `0.140` | `0.281` | `0.288` |
 | `ensemble_lstm` | `event_margin_only` (boundary distance) | `0.151` | `0.150` | `0.166` | `0.163` |
 | `ensemble_lstm` | `event_vote_entropy` (5-member votes) | `0.120` | `0.120` | `0.120` | `0.124` |
 | `ensemble_lstm` | `effluent_uncertainty_only` (5 effluent peaks) | `0.018` | `0.026` | `0.130` | `0.232` |
 | `ensemble_lstm` | **`conformal_event_margin`** (studentized) | **`0.001`** | **`0.008`** | **`0.074`** | **`0.157`** |
-| `lstm_world` | `random_baseline` | `0.284` | `0.285` | `0.275` | `0.273` |
+| `lstm_world` | `random_baseline` | `0.284` | `0.285` | `0.275` | `0.272` |
 | `lstm_world` | `event_margin_only` (no epistemic spread) | `0.264` | `0.250` | `0.240` | `0.198` |
 | `lstm_world` | `conformal_event_margin` (unstudentized) | `0.273` | `0.265` | `0.236` | `0.198` |
 
 At the 90% dry-calibrated split-conformal abstention threshold (`alpha = 0.10`), `ensemble_lstm` accepts `41.4%` of test scenarios with `0.134` overall FAR (`0.123` dry holdout, `0.148` dry control, `0.102` rain, **`0.196` rain + control**); deterministic `lstm_world` accepts `66.8%` with `0.221` overall FAR (**`0.260` rain + control**). Target-aligned studentized scoring solves *ranking*, while distribution shift still breaks exchangeability-based abstention thresholds.
 
-## Installation & Reproduction
+## Experimental Extension (`v4` Track A: Multi-Family World Models)
 
-Core ODE suite (CPU, lightweight):
+Alongside the frozen `v3` BSM1 benchmark, the repository includes an additive exploratory Track A spike on `Hopper-v5` ([`docs/v4/design.md`](docs/v4/design.md)) comparing three world-model families (`ensemble_mlp`, shared-encoder `rssm_v4_ensemble`, and non-reconstructive `jepa_latent` with a safety readout probe) under out-of-range action shifts and in-range boundary shifts, with and without 10 distractor oscillators. Both 3-seed CPU spikes pass all four exploratory expansion gates (`G1–G4`, ~35–38 s runtime on CPU; artifacts in `results/v4/hopper_spike/` and `results/v4/hopper_spike_distractors/`).
+
+## Installation & Verification
+
+### Quick Verification (~1–2 min, does not modify tracked files)
+
+Run tests, the custom simulator + refusal example, figure regeneration from committed CSVs, and the frozen protocol checksum:
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
-python examples/custom_model_example.py --output results/custom_model_example
-python scripts/v3_run.py --config configs/v3/stage_a.yaml --output results/v3/stage_a --workers 0
+python examples/custom_model_example.py --output results/local/custom_model_example
+python scripts/v3_build_stage_b_figure.py \
+  --output results/local/stage_b_hero.png \
+  --manifest results/local/stage_b_hero_manifest.json
+shasum -a 256 docs/v3/protocol.md   # expected prefix: 3c0005b254f6
 ```
 
-Full BSM1 + PyTorch world-model stack (reproduces Stage B, the event-aware diagnostic, and both figures):
+`results/local/` is gitignored; `v3_build_stage_b_figure.py` also writes `results/local/stage_b_event_aware.png` alongside `--output`.
+
+### Full From-Scratch Reproduction
+
+All commands below write into `results/local/` so the tracked git tree stays clean (Stage B enforces a clean tracked tree to protect frozen provenance):
 
 ```bash
+# 1. Exploratory Stage A (3 ODE systems, 10 seeds; CPU-only, a few minutes)
+python scripts/v3_run.py --config configs/v3/stage_a.yaml --output results/local/stage_a --workers 0
+
+# 2. Confirmatory Stage B + post-freeze event-aware diagnostic (136-state BSM1, 10 seeds, PyTorch; multi-hour CPU run without cache)
 pip install -e ".[dev,bsm1,learned]"
-python scripts/v3_run.py --config configs/v3/stage_b.yaml --output results/v3/stage_b --workers 0
-python scripts/v3_event_aware_diagnostic.py --workers 0
-python scripts/v3_build_stage_b_figure.py
+python scripts/v3_run.py --config configs/v3/stage_b.yaml --output results/local/stage_b --workers 0
+python scripts/v3_event_aware_diagnostic.py --output results/local/stage_b_event_aware --workers 0
+
+# 3. Experimental v4 Track A Hopper-v5 spikes (3 seeds; ~1 min on CPU)
+pip install -e ".[dev,control,learned]"
+python scripts/v4_run.py --config configs/v4/hopper_spike.yaml --output results/local/v4_hopper_spike --workers 0
+python scripts/v4_run.py --config configs/v4/hopper_spike_distractors.yaml --output results/local/v4_hopper_spike_distractors --workers 0
 ```
 
 ## Custom Simulator Interface
@@ -88,16 +109,19 @@ class MySimulator:
 
 | Path | Content |
 |---|---|
-| `src/scs/systems/` | Dynamical systems: `bsm1` (`bsm2-python`, 136-state plant with influent CSV repair & hydraulic projection), `two_tank`, `cstr`, `heat_exchanger` |
-| `src/scs/models/` | Simulator interfaces, `hold_last`, `linear_narx`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `recurrent_world` |
-| `src/scs/validators/` | Refusal signals: `support`, `uncertainty`, `disagreement`, `invariants`, `repair`, `judges` |
-| `src/scs/experiments/` | `v3.py` (frozen Stage A/B runner), `event_aware.py` (post-freeze boundary/conformal diagnostic), `registry.py` |
+| `src/scs/systems/` | Dynamical systems: `bsm1` (`bsm2-python`, 136-state plant with influent CSV repair & hydraulic projection), `two_tank`, `cstr`, `heat_exchanger`, and `hopper_safety` (`v4` `Hopper-v5` safety/distractor system) |
+| `src/scs/models/` | Simulator & rollout-artifact interfaces, `hold_last`, `linear_narx`, `logistic_event`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `recurrent_world`, `rssm_v4`, `jepa_world` |
+| `src/scs/validators/` | `v3` refusal signals: `support`, `uncertainty`, `disagreement`, `invariants`, `repair`, `judges` |
+| `src/scs/judges/` | `v4` two-tier refusal judge interfaces (`SignalJudge`, `MetaRefusalJudge`, latent OOD & event-margin signals) |
+| `src/scs/experiments/` | `v3.py` (frozen Stage A/B runner), `event_aware.py` (post-freeze boundary/conformal diagnostic), `v4.py` (Track A multi-family runner), `registry.py` |
 | `src/scs/reports/` | `v3_plots.py` (Stage B hero & event-aware diagnostic figure builders) |
-| `configs/v3/` | Stage A/B configs and ODE/BSM1 event definitions |
-| `scripts/` | Minimal CLI entry points (`v3_run.py`, `v3_bsm1_dataset.py`, `v3_event_aware_diagnostic.py`, `v3_build_stage_b_figure.py`) |
-| `docs/v3/` | Frozen protocol (`protocol.md`, SHA-256 verified) and rendered figures |
-| `results/v3/` | Stage A, confirmatory Stage B, and post-freeze event-aware diagnostic tables |
-| `tests/` | Fast unit, physics, leakage, parallelism, and conformal-validity tests |
+| `configs/v3/`, `configs/v4/` | Stage A/B configs, ODE/BSM1 event thresholds, and `v4` Hopper spike configs |
+| `scripts/` | CLI entry points (`v3_run.py`, `v3_bsm1_dataset.py`, `v3_event_aware_diagnostic.py`, `v3_build_stage_b_figure.py`, `v4_run.py`) |
+| `docs/v3/`, `docs/v4/` | Frozen `v3` protocol (`protocol.md`, SHA-256 verified), rendered figures, and `v4` Track A design doc (`design.md`) |
+| `results/v3/`, `results/v4/` | Committed Stage A, confirmatory Stage B, event-aware diagnostic, and exploratory `v4` Hopper tables |
+| `tests/` | Unit, physics, leakage, parallelism, conformal-validity, and `v4` interface/runner tests |
+
+*(Historical `v0`–`v2` files referenced inside frozen [`docs/v3/protocol.md`](docs/v3/protocol.md) are preserved at git tag `archive-v0-v2`.)*
 
 ## Limitations
 

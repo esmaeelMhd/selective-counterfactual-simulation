@@ -14,12 +14,7 @@ dependencies = [
   "scipy",
   "scikit-learn",
   "matplotlib",
-  "pydantic",
   "pyyaml",
-  "typer",
-  "pytest",
-  "tqdm",
-  "joblib",
 ]
 
 [project.optional-dependencies]

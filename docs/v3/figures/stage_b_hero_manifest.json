@@ -1,4 +1,8 @@
 {
+  "annotations": {
+    "q1_rel_far_005_label": "-97.8% FAR\nat 5% cov",
+    "support_backfire_label": "support_only backfires\n(0.465 vs 0.267 random)"
+  },
   "config_path": "configs/v3/stage_b.yaml",
   "diagnostics": {
     "support_only_bad_event_far_005_ensemble": 0.471,

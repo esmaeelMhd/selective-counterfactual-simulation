@@ -25,8 +25,8 @@ jobs:
       - name: Run custom model adapter example
         run: python examples/custom_model_example.py --output results/ci_custom_model_example
 
-      - name: Rebuild Stage B hero figure
-        run: python scripts/v3_build_stage_b_figure.py --output results/ci_stage_b_hero.png --manifest results/ci_stage_b_hero_manifest.json
+      - name: Rebuild Stage B figures
+        run: python scripts/v3_build_stage_b_figure.py --output results/ci_stage_b_hero.png --manifest results/ci_stage_b_hero_manifest.json --event-aware-output results/ci_stage_b_event_aware.png
 
   v3-extras:
     runs-on: ubuntu-latest

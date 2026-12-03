@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import warnings
 
 import numpy as np
@@ -21,6 +22,7 @@ class MLPStateSpaceModel:
         max_iter: int = 300,
     ) -> None:
         self.random_state = random_state
+        self._batch_size = 256
         self.x_scaler = StandardScaler()
         self.y_scaler = StandardScaler()
         self.regressor = MLPRegressor(
@@ -29,7 +31,7 @@ class MLPStateSpaceModel:
             solver="adam",
             learning_rate_init=0.003,
             alpha=1e-4,
-            batch_size=256,
+            batch_size=self._batch_size,
             max_iter=max_iter,
             early_stopping=True,
             n_iter_no_change=18,
@@ -41,6 +43,14 @@ class MLPStateSpaceModel:
         features, targets = flatten_supervised(train)
         x_scaled = self.x_scaler.fit_transform(features)
         y_scaled = self.y_scaler.fit_transform(targets)
+        # Match sklearn's internal early-stopping split size so small synthetic datasets
+        # clip batch_size identically without emitting UserWarning noise.
+        n_train = (
+            len(x_scaled) - math.ceil(self.regressor.validation_fraction * len(x_scaled))
+            if self.regressor.early_stopping
+            else len(x_scaled)
+        )
+        self.regressor.batch_size = min(self._batch_size, max(1, n_train))
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=ConvergenceWarning)
             self.regressor.fit(x_scaled, y_scaled)
