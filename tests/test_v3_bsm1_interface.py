@@ -249,7 +249,7 @@ def _state_after_short_rollout() -> dict:
 def test_bsm1_effluent_limit_is_one_bit_per_quantity() -> None:
     import yaml
 
-    from scs.experiments.v2 import trajectory_bad_event, trajectory_event_flags
+    from scs.experiments.registry import trajectory_bad_event, trajectory_event_flags
     from scs.systems.bsm1 import EFFLUENT_OFFSET, STATE_DIM
 
     config = yaml.safe_load(open("configs/v3/bsm1_events.yaml", encoding="utf-8"))
@@ -368,7 +368,7 @@ def test_bsm1_event_target_compares_each_limit() -> None:
     import yaml
 
     from scs.experiments.v3 import event_mismatch_per_limit
-    from scs.experiments.v2 import trajectory_bad_event
+    from scs.experiments.registry import trajectory_bad_event
     from scs.systems.bsm1 import EFFLUENT_OFFSET, STATE_DIM
 
     config = yaml.safe_load(open("configs/v3/bsm1_events.yaml", encoding="utf-8"))

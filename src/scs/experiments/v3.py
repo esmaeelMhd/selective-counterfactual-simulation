@@ -24,15 +24,15 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from scs.data.schemas import load_batch, save_batch
-from scs.experiments.registry import make_system
-from scs.experiments.v2 import (
+from scs.experiments.registry import (
     SIGNAL_COLUMNS,
     SIMPLE_RISK_COLUMN,
-    _make_v2_model,
-    _split_role,
-    generate_v2_dataset,
+    generate_ode_dataset,
     load_event_config,
+    make_model_for_config,
+    make_system,
     split_overlap_report,
+    split_role,
     trajectory_bad_event,
     trajectory_event_flags,
 )
@@ -310,7 +310,7 @@ def _rollout_batch(
     }
     signals_here = available_signals(system_id)
     rows: list[dict[str, Any]] = []
-    role = _split_role(split)
+    role = split_role(split)
     for index in range(batch.n_trajectories):
         true_states = batch.states[index]
         for model_id, predicted in predictions.items():
@@ -368,7 +368,7 @@ def eligibility_split(config: dict[str, Any]) -> str:
     model must not be kept or dropped on test outcomes.
     """
     split = str(config.get("eligibility_split", DEFAULT_ELIGIBILITY_SPLIT))
-    if _split_role(split) == "judge_test":
+    if split_role(split) == "judge_test":
         raise ValueError(f"eligibility cannot use the judge-test split {split}")
     return split
 
@@ -1365,11 +1365,11 @@ def _run_system_two_phase(
                 pretest = generate_bsm1_pretest_stage_dataset(config, seed_int, workers=1)
                 held_test: dict[str, Any] | None = None
             else:
-                full = generate_v2_dataset(system_id, config, seed=seed_int)
-                pretest = {split: batch for split, batch in full.items() if _split_role(split) != "judge_test"}
-                held_test = {split: batch for split, batch in full.items() if _split_role(split) == "judge_test"}
+                full = generate_ode_dataset(system_id, config, seed=seed_int)
+                pretest = {split: batch for split, batch in full.items() if split_role(split) != "judge_test"}
+                held_test = {split: batch for split, batch in full.items() if split_role(split) == "judge_test"}
             models = {
-                model_id: _make_v2_model(model_id, seed_int, model_config, system_id=system_id)
+                model_id: make_model_for_config(model_id, seed_int, model_config, system_id=system_id)
                 for model_id in config["models"]
             }
             for model in models.values():
@@ -1377,7 +1377,7 @@ def _run_system_two_phase(
             support = SupportDistance()
             support.fit(pretest["model_train"])
             state_scale = fit_state_scale(pretest["model_train"].states) if use_standardized else None
-            cal_batches = {split: batch for split, batch in pretest.items() if _split_role(split) == "judge_calibration"}
+            cal_batches = {split: batch for split, batch in pretest.items() if split_role(split) == "judge_calibration"}
             seed_cal_rows: list[dict[str, Any]] = []
             cal_preds: dict[str, dict[str, np.ndarray]] = {}
             for split, batch in cal_batches.items():
@@ -1426,9 +1426,9 @@ def _run_system_two_phase(
                     pretest = generate_bsm1_pretest_stage_dataset(config, seed_int, workers=effective_workers)
                     held_test = None
                 else:
-                    full = generate_v2_dataset(system_id, config, seed=seed_int)
-                    pretest = {split: batch for split, batch in full.items() if _split_role(split) != "judge_test"}
-                    held_test = {split: batch for split, batch in full.items() if _split_role(split) == "judge_test"}
+                    full = generate_ode_dataset(system_id, config, seed=seed_int)
+                    pretest = {split: batch for split, batch in full.items() if split_role(split) != "judge_test"}
+                    held_test = {split: batch for split, batch in full.items() if split_role(split) == "judge_test"}
                 train_batch = pretest["model_train"]
                 cached_train = Path(str(cache_root)) / f"seed_{seed_int}" / "pretest" / "model_train.npz" if cache_root else None
                 if cached_train is not None and cached_train.is_file():
@@ -1441,9 +1441,9 @@ def _run_system_two_phase(
                 support = SupportDistance()
                 support.fit(train_batch)
                 state_scale = fit_state_scale(train_batch.states) if use_standardized else None
-                cal_batches = {split: batch for split, batch in pretest.items() if _split_role(split) == "judge_calibration"}
+                cal_batches = {split: batch for split, batch in pretest.items() if split_role(split) == "judge_calibration"}
                 models_by_seed[seed_int] = {
-                    model_id: _make_v2_model(model_id, seed_int, model_config, system_id=system_id)
+                    model_id: make_model_for_config(model_id, seed_int, model_config, system_id=system_id)
                     for model_id in config["models"]
                 }
                 prepared.append(
@@ -1524,7 +1524,7 @@ def _run_system_two_phase(
             raise RuntimeError(f"calibration/test overlap for {system_id} seed {seed_int}")
         seed_test_rows: list[dict[str, Any]] = []
         for split, batch in test_batches.items():
-            if _split_role(split) != "judge_test":
+            if split_role(split) != "judge_test":
                 continue
             rows, _preds = _rollout_batch(
                 system_id,

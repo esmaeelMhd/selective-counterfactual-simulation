@@ -1,3 +1,5 @@
+"""Minimal custom simulator adapter example matching the SimulatorModel interface."""
+
 from __future__ import annotations
 
 import argparse
@@ -15,24 +17,16 @@ from scs.systems.base import TrajectoryBatch
 
 
 class DampedLinearUserModel(UserSimulatorModel):
-    """Small custom model example for local comparison.
-
-    This is intentionally simple. It is provided to demonstrate the adapter
-    contract and is not part of the current benchmark evidence claim.
-    """
-
     model_id = "damped_linear_user"
 
     def __init__(self, alpha: float = 1e-3, damping: float = 0.92) -> None:
         self.alpha = alpha
         self.damping = damping
         self.regressor = Ridge(alpha=alpha)
-        self.state_dim: int | None = None
 
     def fit(self, train_batch: TrajectoryBatch) -> None:
         features, targets = flatten_supervised(train_batch)
         self.regressor.fit(features, targets)
-        self.state_dim = int(train_batch.states.shape[-1])
 
     def predict_rollout(
         self,
@@ -50,7 +44,7 @@ class DampedLinearUserModel(UserSimulatorModel):
         return self.validate_rollout_output(states, initial_state, actions)
 
 
-def run_example(output: str | Path) -> dict:
+def run_example(output: str | Path) -> dict[str, object]:
     out_dir = Path(output)
     out_dir.mkdir(parents=True, exist_ok=True)
     dataset = generate_dataset(
@@ -70,49 +64,22 @@ def run_example(output: str | Path) -> dict:
         for idx in range(batch.n_trajectories):
             pred = model.predict_rollout(batch.states[idx, 0], batch.actions[idx], batch.disturbances[idx])
             truth = batch.states[idx]
-            rows.append(
-                {
-                    "split": split,
-                    "scenario_index": idx,
-                    "rmse": rmse(pred, truth),
-                    "mae": mae(pred, truth),
-                }
-            )
-    rmse_values = [row["rmse"] for row in rows]
+            rows.append({"split": split, "rmse": rmse(pred, truth), "mae": mae(pred, truth)})
     summary = {
         "model_id": model.model_id,
-        "is_evidence_for_current_claim": False,
         "n_scenarios": len(rows),
-        "rmse_mean": float(np.mean(rmse_values)),
-        "output": str(out_dir),
+        "rmse_mean": float(np.mean([row["rmse"] for row in rows])),
     }
-    (out_dir / "custom_model_example_summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
-    (out_dir / "custom_model_smoke.json").write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
-    report = f"""# Custom Model Example Report
-
-## Model
-
-{model.model_id}
-
-## Result
-
-Mean RMSE: {summary["rmse_mean"]:.6f}
-
-## Claim boundary
-
-This custom model result is local adapter output only and is not evidence for the current supported claim.
-"""
-    (out_dir / "custom_model_example_report.md").write_text(report, encoding="utf-8")
-    (out_dir / "custom_model_report.md").write_text(report, encoding="utf-8")
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the custom model adapter example.")
+    parser = argparse.ArgumentParser(description="Run the custom simulator adapter example.")
     parser.add_argument("--output", default="results/custom_model_example")
     args = parser.parse_args()
     summary = run_example(args.output)
-    print(summary["model_id"])
+    print(f"{summary['model_id']} rmse_mean={summary['rmse_mean']:.6f}")
 
 
 if __name__ == "__main__":

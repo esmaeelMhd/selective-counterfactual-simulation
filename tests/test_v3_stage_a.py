@@ -23,7 +23,7 @@ def _tiny_config(path: Path) -> Path:
     config = {
         "stage": "A",
         "label": "exploratory",
-        "event_config": "configs/v2/v2_event_targets.yaml",
+        "event_config": "configs/v3/ode_events.yaml",
         "systems": ["two_tank"],
         "models": ["hold_last", "linear_narx", "mlp_state_space", "ensemble_mlp"],
         "learned_models": ["mlp_state_space", "ensemble_mlp"],

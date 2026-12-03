@@ -6,7 +6,7 @@ authors:
   - name: "Esmaeel"
     alias: "esmaeelMhd"
 repository-code: "https://github.com/esmaeelMhd/selective-counterfactual-simulation"
-abstract: "A pre-registered selective-prediction and refusal benchmark for learned dynamical simulators and action-conditioned world models under counterfactual intervention shift, evaluating trajectory error (bad_rmse) versus operational limit-violation events (bad_event) on ODE systems and the partially observed 136-state BSM1 wastewater benchmark."
+abstract: "A pre-registered selective-prediction and refusal benchmark for learned dynamical simulators and action-conditioned world models under counterfactual intervention shift, evaluating trajectory error (bad_rmse) versus operational limit-violation events (bad_event) on ODE systems and the 136-state BSM1 wastewater benchmark."
 keywords:
   - world-models
   - selective-prediction

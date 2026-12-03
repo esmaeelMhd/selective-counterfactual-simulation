@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scs.experiments.v2 import split_overlap_report
+from scs.experiments.registry import split_overlap_report
 from scs.systems.base import SafetySystem
 from scs.systems.hopper_safety import (
     ACTION_CLIP_NOMINAL,

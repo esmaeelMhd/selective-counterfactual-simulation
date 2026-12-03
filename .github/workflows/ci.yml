@@ -19,24 +19,15 @@ jobs:
       - name: Install package
         run: pip install -e ".[dev]"
 
-      - name: Run tests
+      - name: Run core tests
         run: pytest -q
 
-      - name: Run public custom-model benchmark
-        run: python scripts/run_benchmark.py --model examples/custom_model_example.py:DampedLinearUserModel --output results/ci_public_benchmark
+      - name: Run custom model adapter example
+        run: python examples/custom_model_example.py --output results/ci_custom_model_example
 
-      - name: Run public built-in benchmark
-        run: python scripts/run_benchmark.py --models linear_narx mlp_state_space --output results/ci_builtin_benchmark
+      - name: Rebuild Stage B hero figure
+        run: python scripts/v3_build_stage_b_figure.py --output results/ci_stage_b_hero.png --manifest results/ci_stage_b_hero_manifest.json
 
-      - name: Build public event-risk figure
-        run: python scripts/v2_build_public_event_risk_figure.py --config configs/v2/v2_public_benchmark_hardening.yaml --output docs/v2/figures/event_risk_vs_rmse_public.png
-
-      - name: Check public benchmark package
-        run: python scripts/v2_check_public_benchmark_package.py --config configs/v2/v2_public_benchmark_hardening.yaml --manifest results/v2_public_benchmark_hardening/package_manifest.json
-
-  # The v3 BSM1 and learned-model tests need extras that the required job does not install,
-  # so they are skipped there. This job runs them. It is not a required check: timesim brings
-  # a large dependency set, and a slow or failed install here should not block a merge.
   v3-extras:
     runs-on: ubuntu-latest
     steps:
@@ -51,8 +42,8 @@ jobs:
       - name: Install CPU PyTorch
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-      - name: Install package with the BSM1 and learned extras
+      - name: Install package with BSM1 and learned extras
         run: pip install -e ".[dev,bsm1,learned]"
 
-      - name: Run the v3 tests and show what is skipped
-        run: pytest -q -rs tests/test_v3_bsm1_interface.py tests/test_v3_stage_a.py tests/test_v3_stage_b.py tests/test_v3_torch_models.py tests/test_v3_parallel.py
+      - name: Run full v3 test suite
+        run: pytest -q -rs

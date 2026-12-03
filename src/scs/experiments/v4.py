@@ -14,7 +14,7 @@ import pandas as pd
 from sklearn.metrics import balanced_accuracy_score, brier_score_loss, roc_auc_score
 import yaml
 
-from scs.experiments.v2 import split_overlap_report
+from scs.experiments.registry import split_overlap_report
 from scs.judges import (
     ActionSupportJudge,
     CalibrationSelectedRanker,
