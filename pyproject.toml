@@ -29,6 +29,9 @@ dev = [
 bsm1 = [
   "bsm2-python",
 ]
+control = [
+  "gymnasium[mujoco]",
+]
 learned = [
   "torch",
   "timesim @ git+https://github.com/esmaeelMhd/time-series-simulator.git@18dba19139aec334fc587d2aee1f308aad313772",

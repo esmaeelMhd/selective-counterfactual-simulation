@@ -1,0 +1,61 @@
+# Secondary exploratory ablation: Hopper-v5 with 10 deterministic coupled-oscillator distractor channels.
+# Tests JEPA invariance vs. reconstructive sensitivity under nuisance state dimensions (docs/v4/design.md).
+label: exploratory
+system: hopper_v5_d10
+
+seeds:
+  - 0
+  - 1
+  - 2
+
+models:
+  - hold_last
+  - linear_narx
+  - logistic_event_baseline
+  - ensemble_mlp
+  - rssm_v4_ensemble
+  - jepa_latent
+
+reconstructive_learned_models:
+  - ensemble_mlp
+  - rssm_v4_ensemble
+
+latent_learned_models:
+  - jepa_latent
+
+coverages:
+  - 0.05
+  - 0.10
+  - 0.25
+  - 0.50
+
+selection_coverages:
+  - 0.10
+  - 0.25
+
+n_samples: 5
+cpu_budget_seconds: 1800
+
+data:
+  horizon: 40
+  n_train: 300
+  n_cal_id: 150
+  n_cal_shift: 150
+  n_test_id: 200
+  n_test_action_shift: 400
+  n_test_boundary_combo: 400
+  n_distractors: 10
+  policy_iters: 35
+  cache_dir: results/v4/hopper_spike_cache
+
+model_runtime:
+  ensemble_members: 5
+  mlp_hidden: [64, 64]
+  mlp_max_iter: 200
+  latent_dim: 16
+  hidden_dim: 64
+  rollout_horizon: 10
+  batch_size: 32
+  rssm_epochs: 60
+  jepa_epochs: 80
+  jepa_probe_epochs: 60
