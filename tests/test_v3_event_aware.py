@@ -160,9 +160,47 @@ def test_summarize_event_aware_results_includes_provenance() -> None:
     )
     summary = summarize_event_aware_results(ea_df, conf_df, sb_df, bootstrap_samples=20, bootstrap_seed=7)
     assert summary["alpha"] == pytest.approx(0.10)
+    assert summary["conformal_method"] == "bonferroni_simultaneous"
+    assert summary["conformal_90_abstention"]["ensemble_lstm"]["all"]["mean_marginal_risk"] == pytest.approx(
+        0.40 * 0.12
+    )
     assert summary["provenance"]["stage_b_git_commit"] == "692e15ae6f9f5c664439519cb959485372a16335"
     assert summary["provenance"]["stage_b_git_dirty"] is False
     assert (
         summary["provenance"]["stage_b_protocol_sha256"]
         == "3c0005b254f6fd2c536246e57a9056971bac2f337aa29c1cf8817c036ef0f1e9"
     )
+
+
+def test_simultaneous_bonferroni_conformal_controls_joint_5_channel_marginal_risk() -> None:
+    rng = np.random.default_rng(123)
+    n_cal, n_test = 200, 200
+    joint_cov = []
+    marg_risks = []
+    for _ in range(30):
+        cal_true = LIMITS[None, :] + rng.normal(0.0, 2.0, size=(n_cal, 5))
+        cal_pred = cal_true + rng.standard_t(df=4, size=(n_cal, 5)) * 0.4
+        test_true = LIMITS[None, :] + rng.normal(0.0, 2.0, size=(n_test, 5))
+        test_pred = test_true + rng.standard_t(df=4, size=(n_test, 5)) * 0.4
+
+        _, meta = compute_event_aware_scores(
+            cal_true,
+            cal_pred,
+            test_pred,
+            LIMITS,
+            cal_finite=np.ones(n_cal, dtype=bool),
+            test_finite=np.ones(n_test, dtype=bool),
+            alpha=0.10,
+        )
+        assert meta["conformal_method"] == "bonferroni_simultaneous"
+        assert meta["alpha_per_channel"] == pytest.approx(0.10 / 5)
+        q = np.asarray(meta["conformal_q"], dtype=float)
+        joint_cov.append(float(np.all(np.abs(test_true - test_pred) <= q[None, :], axis=-1).mean()))
+        bad = bad_event_from_peaks(test_true, test_pred, LIMITS)
+        accept = np.asarray(meta["conformal_accept"], dtype=bool)
+        marg_risks.append(float(np.mean(bad & accept)))
+
+    # Under exact exchangeability, Bonferroni alpha/5 guarantees joint 5-channel coverage >= 0.90
+    # and marginal false-accept risk P(bad_event & accept) <= 0.10.
+    assert float(np.mean(joint_cov)) >= 0.90
+    assert float(np.mean(marg_risks)) <= 0.10

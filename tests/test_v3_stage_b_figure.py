@@ -44,6 +44,8 @@ def test_build_event_aware_figure_writes_png_and_matches_diagnostic_far(tmp_path
     assert summary["ensemble_conformal_far_005"] == pytest.approx(0.0010, abs=1e-3)
     assert summary["ensemble_conformal_far_010"] == pytest.approx(0.0080, abs=1e-3)
     assert summary["ensemble_conformal_far_025"] == pytest.approx(0.0744, abs=1e-3)
+    assert 0.0 <= summary["ensemble_marginal_risk_rain_control"] <= 1.0
+    assert 0.0 <= summary["lstm_marginal_risk_rain_control"] <= 1.0
 
 
 def test_cli_redirected_output_does_not_clobber_default_event_aware_png(
