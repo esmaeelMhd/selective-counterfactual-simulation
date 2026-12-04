@@ -140,6 +140,6 @@ class JudgeContext:
 ## 8. Resolved Stage B Dependencies
 
 Stage B (`results/v3/stage_b/stage_b_report.md`) resolved all three open dependencies:
-1. **Primary coverages:** BSM1 showed no Q3 ceiling at `0.05`/`0.10` on `bad_event`, and showed complete collapse of all judges (including `uncertainty_only`) by `0.25` — confirming `0.10` and `0.25` as the informative selection band for the `v4` spike.
+1. **Primary coverages:** BSM1 showed no Q3 ceiling at `0.05`/`0.10` on `bad_event`, and showed complete collapse of all judges (including `uncertainty_only`) at `0.25` — confirming `0.10` and `0.25` as the informative selection band for the `v4` spike.
 2. **Baseline guard:** `event_guard_no_invariant` failed Q3 specifically because pooling anti-correlated `support_only` degraded epistemic uncertainty — motivating `v4`'s inclusion of `event_prob_margin`, `state_action_support`, and `latent_ood_mahalanobis` alongside `support_only` and `uncertainty_only`.
 3. **Track 1 → Track 2 continuity:** Track 1 (BSM1) proves `Q1 Yes, Q2 No, Q3 No` on a single LSTM family in a physical process plant; Track 2 tests whether multi-family world models (Ensemble MLP, Shared-Encoder RSSM, Latent JEPA) and event/latent refusal signals overcome that failure on continuous control.

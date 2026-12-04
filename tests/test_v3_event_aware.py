@@ -122,6 +122,10 @@ def test_summarize_event_aware_results_includes_provenance() -> None:
                 "false_accept_rate": 0.01,
                 "random_far": 0.25,
                 "absolute_margin": 0.24,
+                "git_commit": "abc1234567890",
+                "git_dirty": False,
+                "stage_b_git_commit": "692e15ae6f9f5c664439519cb959485372a16335",
+                "stage_b_protocol_sha256": "3c0005b254f6fd2c536246e57a9056971bac2f337aa29c1cf8817c036ef0f1e9",
             }
         ]
     )
@@ -132,11 +136,17 @@ def test_summarize_event_aware_results_includes_provenance() -> None:
                 "model_id": "ensemble_lstm",
                 "split": "all",
                 "alpha": 0.10,
+                "conformal_method": "bonferroni_simultaneous",
                 "n_scenarios": 100,
                 "accepted_count": 40,
                 "coverage": 0.40,
                 "false_accept_rate": 0.12,
+                "marginal_false_accept_rate": 0.048,
                 "split_bad_share": 0.25,
+                "git_commit": "abc1234567890",
+                "git_dirty": False,
+                "stage_b_git_commit": "692e15ae6f9f5c664439519cb959485372a16335",
+                "stage_b_protocol_sha256": "3c0005b254f6fd2c536246e57a9056971bac2f337aa29c1cf8817c036ef0f1e9",
             }
         ]
     )
@@ -164,6 +174,8 @@ def test_summarize_event_aware_results_includes_provenance() -> None:
     assert summary["conformal_90_abstention"]["ensemble_lstm"]["all"]["mean_marginal_risk"] == pytest.approx(
         0.40 * 0.12
     )
+    assert summary["provenance"]["git_commit"] == "abc1234567890"
+    assert summary["provenance"]["git_dirty"] is False
     assert summary["provenance"]["stage_b_git_commit"] == "692e15ae6f9f5c664439519cb959485372a16335"
     assert summary["provenance"]["stage_b_git_dirty"] is False
     assert (

@@ -192,7 +192,7 @@ def build_stage_b_hero_figure(
         arrowprops={"arrowstyle": "->", "color": "#D95F02", "lw": 1.1},
     )
     axes[1].annotate(
-        "All judges >= random\nby 25% coverage",
+        "All judges >= random\nat 25% coverage",
         xy=(2.0, prim_ev_25_all),
         xytext=(2.05, 0.095),
         fontsize=8.0,

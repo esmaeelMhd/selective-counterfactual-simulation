@@ -400,6 +400,10 @@ def run_stage_b_event_aware_diagnostic(
                         "false_accept_rate": float(np.mean(bad_event[acc_mask])) if n_acc > 0 else float("nan"),
                         "marginal_false_accept_rate": float(np.sum(bad_event[acc_mask]) / max(n_split, 1)),
                         "split_bad_share": float(np.mean(bad_event[mask])),
+                        "git_commit": str(run_meta["git_commit"]),
+                        "git_dirty": bool(run_meta["git_dirty"]),
+                        "stage_b_git_commit": stage_b_git_commit,
+                        "stage_b_protocol_sha256": stage_b_protocol_sha256,
                     }
                 )
 
@@ -543,11 +547,12 @@ def summarize_event_aware_results(
         else "bonferroni_simultaneous"
     )
     provenance: dict[str, Any] = {}
-    if not event_aware_df.empty:
-        if "git_commit" in event_aware_df.columns:
-            provenance["git_commit"] = str(event_aware_df["git_commit"].iloc[0])
-        if "git_dirty" in event_aware_df.columns:
-            provenance["git_dirty"] = bool(event_aware_df["git_dirty"].iloc[0])
+    for frame in (event_aware_df, conformal_df):
+        if not frame.empty:
+            if "git_commit" not in provenance and "git_commit" in frame.columns:
+                provenance["git_commit"] = str(frame["git_commit"].iloc[0])
+            if "git_dirty" not in provenance and "git_dirty" in frame.columns:
+                provenance["git_dirty"] = bool(frame["git_dirty"].iloc[0])
     if not stage_b_df.empty:
         if "git_commit" in stage_b_df.columns:
             provenance["stage_b_git_commit"] = str(stage_b_df["git_commit"].iloc[0])
