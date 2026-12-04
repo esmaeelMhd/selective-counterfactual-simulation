@@ -390,10 +390,15 @@ def _write_v4_report(
             f"| {row.model_id} | {row.kind} | {fmt(row.id_rmse)} | {fmt(row.id_balanced_acc)} | {fmt(row.id_brier)} | {fmt(row.id_auroc)} | {bool(row.eligible)} |"
         )
     if rmse_threshold is not None:
+        degen_note = (
+            " — degenerate calibration share (<1% or >99%), so `calibration_selected_ranker` uses unsupervised `rank_mean`"
+            if (cal_bad_rmse_share is not None and (cal_bad_rmse_share < 0.01 or cal_bad_rmse_share > 0.99))
+            else ""
+        )
         lines.extend(
             [
                 "",
-                f"Calibration-derived `bad_rmse` threshold (standardized physical channels): **{rmse_threshold:.4f}** (`{rmse_multiple}x p99`; calibration bad share = `{cal_bad_rmse_share:.4f}`).",
+                f"Calibration-derived `bad_rmse` threshold (standardized physical channels): **{rmse_threshold:.4f}** (`{rmse_multiple}x p99`; calibration bad share = `{cal_bad_rmse_share:.4f}`{degen_note}).",
             ]
         )
 

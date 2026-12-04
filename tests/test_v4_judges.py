@@ -171,3 +171,27 @@ def test_calibration_selected_ranker_picks_informative_signal_and_handles_nan() 
     dummy = JudgeContext(batch=_make_batch(np.zeros((10, 3, 2)), np.zeros((10, 2, 1))), artifacts=RolloutArtifacts(states=None))
     rand.fit(dummy, dummy)
     assert rand.score(dummy).shape == (10,)
+
+
+def test_calibration_selected_ranker_degenerate_labels_falls_back_to_rank_mean() -> None:
+    rng = np.random.default_rng(19)
+    x = rng.normal(size=40)
+    y = rng.normal(size=40)
+    x_eval = rng.normal(size=20)
+    y_eval = rng.normal(size=20)
+    all_false = np.zeros(40, dtype=bool)
+
+    r1 = CalibrationSelectedRanker()
+    r1.fit(pd.DataFrame({"aaa_noise": x, "zzz_signal": y}), all_false, selection_coverages=(0.10, 0.25))
+    assert r1.degenerate_calibration_ is True
+    assert r1.selected_candidate_ == "rank_mean"
+
+    r2 = CalibrationSelectedRanker()
+    r2.fit(pd.DataFrame({"zzz_noise": x, "aaa_signal": y}), all_false, selection_coverages=(0.10, 0.25))
+    assert r2.degenerate_calibration_ is True
+    assert r2.selected_candidate_ == "rank_mean"
+
+    # Degenerate fallback must be invariant to alphabetical column naming.
+    s1 = r1.score(pd.DataFrame({"aaa_noise": x_eval, "zzz_signal": y_eval}))
+    s2 = r2.score(pd.DataFrame({"zzz_noise": x_eval, "aaa_signal": y_eval}))
+    np.testing.assert_allclose(s1, s2, rtol=1e-12, atol=1e-12)

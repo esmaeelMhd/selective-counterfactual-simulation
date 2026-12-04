@@ -13,14 +13,14 @@ Given a dynamical simulator trained on nominal trajectories, we ask it counterfa
 
 Across a pre-registered benchmark on the 136-state **BSM1** wastewater treatment plant (10 seeds, 2,000 shifted scenarios/seed; full-state open-loop rollouts evaluated on 5 regulated effluent compliance limits with full-state judge signals withheld), we find two complementary results:
 
-1. **Frozen confirmatory Stage B:** Trajectory-level refusal eliminates **97.8%** of `bad_rmse` false accepts at 5% coverage (**Q1: YES**), yet fails on operational compliance-limit events (**Q2: NO**, **Q3: NO**). Action/input distance (`support_only`) actively backfires on `bad_event` (`0.465` vs. `0.267` random, 2-model mean), and by 25% coverage every Stage B judge underperforms random ranking.
-2. **Post-freeze event-aware diagnostic:** Restricting epistemic spread to the 5 regulated effluent peaks (`effluent_uncertainty_only`) cuts `ensemble_lstm` `bad_event` FAR @ 5% from `0.066` to `0.018`, and combining effluent boundary margin with effluent epistemic spread (`conformal_event_margin`) cuts it to **`0.001` @ 5%**, **`0.008` @ 10%**, and **`0.074` @ 25%**. Margin alone fails on deterministic `lstm_world` (`0.264`–`0.273` @ 5%), and fixed-threshold 90% dry-calibrated split-conformal abstention still exceeds its nominal `0.10` error rate under unseen rain + control shift (`0.196` FAR).
+1. **Frozen confirmatory Stage B:** Trajectory-level refusal eliminates **97.8%** of `bad_rmse` false accepts at 5% coverage (**Q1: YES**), yet fails on operational compliance-limit events (**Q2: NO**, **Q3: NO**). Action/input distance (`support_only`) actively backfires on `bad_event` (`0.465` vs. `0.267` random, 2-model mean), and at 25% coverage every Stage B judge underperforms random ranking.
+2. **Post-freeze event-aware diagnostic:** Restricting epistemic spread to the 5 regulated effluent peaks (`effluent_uncertainty_only`) cuts `ensemble_lstm` `bad_event` FAR @ 5% from `0.066` to `0.018`, and combining effluent boundary margin with effluent epistemic spread via simultaneous Bonferroni split conformal (`conformal_event_margin`, $\alpha/5$ per channel) cuts it to **`0.002` @ 5%**, **`0.008` @ 10%**, and **`0.077` @ 25%**. Margin alone fails on deterministic `lstm_world` (`0.232`–`0.264` @ 5%). At the simultaneous 90% abstention threshold (`alpha = 0.10`), studentized `ensemble_lstm` keeps **marginal risk** $P(\text{bad\_event} \land \text{accept}) \le 0.10$ on every shift split (`0.021` overall; `0.013` rain + control) while unstudentized `lstm_world` breaks even the marginal bound under rain + control (`0.118`); yet conditional accepted FAR $P(\text{bad\_event} \mid \text{accept})$ still reaches `0.163` (`ensemble_lstm`) and `0.260` (`lstm_world`) under rain + control.
 
 ![v3 Stage B BSM1 confirmatory results](docs/v3/figures/stage_b_hero.png)
 
 ## Confirmatory Stage B Results (BSM1 — Frozen Protocol)
 
-Provenance: frozen protocol [`docs/v3/protocol.md`](docs/v3/protocol.md) (`protocol_sha256=3c0005b254f6...`), run commit `692e15a` (`git_dirty=False`).
+Provenance: frozen protocol [`docs/v3/protocol.md`](docs/v3/protocol.md) (`protocol_sha256=3c0005b254f6...`), Stage B run commit `692e15a` (on `origin/v3-parallel`; identical tree squash-merged to `main` as `194e3ee`, `git_dirty=False`). Exploratory Stage A ([`results/v3/stage_a/`](results/v3/stage_a/stage_a_report.md)) ran on `2b32516` (`origin/docs/v3-plan`; squash-merged with its outputs to `main` as `c862cc7`, `git_dirty=False`).
 Eligible learned models on `judge_calibration_id`: `ensemble_lstm` (`0.1024`), `lstm_world` (`0.1574`) vs. `linear_narx` (`0.2308`) and `hold_last` (`0.8749`); `recurrent_world` (`0.3737`) and `mlp_state_space` (`1.9232`) did not pass eligibility.
 
 | Question | Target | 5% Margin `[95% CI]` | 10% Margin `[95% CI]` | Verdict (`both`) |
@@ -28,6 +28,8 @@ Eligible learned models on `judge_calibration_id`: `ensemble_lstm` (`0.1024`), `
 | **Q1** | `bad_rmse` (`bad_share = 0.763`) | `+0.753` `[+0.728, +0.774]` (`97.8%` rel) | `+0.742` `[+0.728, +0.755]` (`97.6%` rel) | **YES** |
 | **Q2** | `bad_event` (`bad_share = 0.265`) | `+0.063` `[-0.032, +0.138]` (`23.6%` rel) | `+0.043` `[-0.015, +0.104]` (`15.7%` rel) | **NO** |
 | **Q3** | `event_guard_no_invariant` (`ensemble_lstm`) | `-0.002` `[-0.103, +0.100]` vs. primary | `-0.022` `[-0.079, +0.043]` vs. primary | **NO** |
+
+*Note: `bad_event` @ 5% did not meet the pre-registered `0.10` CI-width precision target (`interval_width = 0.1695`, `precision_pass = False` in [`results/v3/stage_b/stage_b_report.md`](results/v3/stage_b/stage_b_report.md)).*
 
 ## Post-Freeze Diagnostic: Target-Aligned Event Refusal
 
@@ -44,16 +46,16 @@ Evaluating four event-aware refusal signals on the exact same 10 Stage B seeds a
 | `ensemble_lstm` | `event_margin_only` (boundary distance) | `0.151` | `0.150` | `0.166` | `0.163` |
 | `ensemble_lstm` | `event_vote_entropy` (5-member votes) | `0.120` | `0.120` | `0.120` | `0.124` |
 | `ensemble_lstm` | `effluent_uncertainty_only` (5 effluent peaks) | `0.018` | `0.026` | `0.130` | `0.232` |
-| `ensemble_lstm` | **`conformal_event_margin`** (studentized) | **`0.001`** | **`0.008`** | **`0.074`** | **`0.157`** |
+| `ensemble_lstm` | **`conformal_event_margin`** (studentized) | **`0.002`** | **`0.008`** | **`0.077`** | **`0.154`** |
 | `lstm_world` | `random_baseline` | `0.284` | `0.285` | `0.275` | `0.272` |
 | `lstm_world` | `event_margin_only` (no epistemic spread) | `0.264` | `0.250` | `0.240` | `0.198` |
-| `lstm_world` | `conformal_event_margin` (unstudentized) | `0.273` | `0.265` | `0.236` | `0.198` |
+| `lstm_world` | `conformal_event_margin` (unstudentized) | `0.232` | `0.218` | `0.238` | `0.204` |
 
-At the 90% dry-calibrated split-conformal abstention threshold (`alpha = 0.10`), `ensemble_lstm` accepts `41.4%` of test scenarios with `0.134` overall FAR (`0.123` dry holdout, `0.148` dry control, `0.102` rain, **`0.196` rain + control**); deterministic `lstm_world` accepts `66.8%` with `0.221` overall FAR (**`0.260` rain + control**). Target-aligned studentized scoring solves *ranking*, while distribution shift still breaks exchangeability-based abstention thresholds.
+Simultaneous 90% split-conformal abstention (Bonferroni $\alpha/5 = 0.02$ per effluent channel, calibrated on dry weather only) guarantees the **marginal** joint risk $P(\text{bad\_event} \land \text{accept}) = \text{coverage} \times \text{FAR} \le \alpha$ only under **exchangeability** between calibration and test scenarios—and **never** bounds the conditional selective risk $P(\text{bad\_event} \mid \text{accept})$. Strict exchangeability does not hold here: calibration pools `dry_id` and `dry_control` (`1.5x–1.8x` aeration) over overlapping 480-step windows (so 1/10 `ensemble_lstm` seeds reaches `0.124` marginal risk even on `dry_holdout`), and rain or stronger control shifts (`1.8x–2.2x`) directly break distributional exchangeability. Empirically, studentized `ensemble_lstm` accepts `25.7%` overall (`53.2%` dry holdout → `9.0%` rain + control) and keeps mean marginal risk below `0.10` across every shift split (`0.021` overall: `0.038` dry holdout, `0.024` dry control, `0.009` rain, `0.013` rain + control), yet conditional FAR still reaches `0.163` under rain + control (`0.071` overall). Unstudentized `lstm_world` accepts `40.5%` overall (`47.1%` rain + control), violating even the `0.10` marginal bound under rain + control (`0.118`; `0.087` overall) with `0.223` overall conditional FAR (`0.408` dry control, `0.260` rain + control). Target-aligned studentized scoring solves *ranking* and empirically keeps mean marginal risk below `0.10` on these shifts, whereas finite-sample guarantees under shift—and control of *conditional* FAR—require shift-aware / selective risk control (e.g., weighted conformal, RCPS, or Learn-Then-Test).
 
 ## Experimental Extension (`v4` Track A: Multi-Family World Models)
 
-Alongside the frozen `v3` BSM1 benchmark, the repository includes an additive exploratory Track A spike on `Hopper-v5` ([`docs/v4/design.md`](docs/v4/design.md)) comparing three world-model families (`ensemble_mlp`, shared-encoder `rssm_v4_ensemble`, and non-reconstructive `jepa_latent` with a safety readout probe) under out-of-range action shifts and in-range boundary shifts, with and without 10 distractor oscillators. Both 3-seed CPU spikes pass all four exploratory expansion gates (`G1–G4`, ~35–38 s runtime on CPU; artifacts in `results/v4/hopper_spike/` and `results/v4/hopper_spike_distractors/`).
+Alongside the frozen `v3` BSM1 benchmark, the repository includes an additive exploratory Track A spike on `Hopper-v5` ([`docs/v4/design.md`](docs/v4/design.md)) comparing three world-model families (`ensemble_mlp`, shared-encoder `rssm_v4_ensemble`, and non-reconstructive `jepa_latent` with a safety readout probe) under out-of-range action shifts and in-range boundary shifts, with and without 10 distractor oscillators. Both 3-seed CPU spikes pass all four exploratory expansion gates (`G1–G4`, ~32–37 s runtime on CPU; artifacts in `results/v4/hopper_spike/` and `results/v4/hopper_spike_distractors/`).
 
 ## Installation & Verification
 
@@ -82,7 +84,10 @@ All commands below write into `results/local/` so the tracked git tree stays cle
 # 1. Exploratory Stage A (3 ODE systems, 10 seeds; CPU-only, a few minutes)
 python scripts/v3_run.py --config configs/v3/stage_a.yaml --output results/local/stage_a --workers 0
 
-# 2. Confirmatory Stage B + post-freeze event-aware diagnostic (136-state BSM1, 10 seeds, PyTorch; multi-hour CPU run without cache)
+# 2. Confirmatory Stage B + post-freeze event-aware diagnostic (136-state BSM1, 10 seeds, PyTorch)
+# Note: `[learned]` installs `timesim` from a pinned GitHub commit (requires git + network).
+# BSM1 simulation caches ~7.5 GB in `results/v3/bsm1_stage_b_cache/`; `v3_event_aware_diagnostic.py`
+# retrains 60 PyTorch LSTMs across 10 seeds (~14 min on 8 CPU cores with cache; multi-hour without cache).
 pip install -e ".[dev,bsm1,learned]"
 python scripts/v3_run.py --config configs/v3/stage_b.yaml --output results/local/stage_b --workers 0
 python scripts/v3_event_aware_diagnostic.py --output results/local/stage_b_event_aware --workers 0

@@ -79,6 +79,7 @@ class CalibrationSelectedRanker:
         self.selected_candidate_: str | None = None
         self.selected_columns_: list[str] = []
         self.best_column_: str | None = None
+        self.degenerate_calibration_: bool = False
         self.orientations_: dict[str, int] = {}
         self.rank_refs_: dict[str, np.ndarray] = {}
         self.natural_stats_: dict[str, tuple[float, float]] = {}
@@ -141,12 +142,13 @@ class CalibrationSelectedRanker:
         if not available:
             raise RuntimeError("no finite refusal signal available on calibration rows")
         self.selected_columns_ = list(available)
+        self.degenerate_calibration_ = bool(labels.sum() == 0 or labels.sum() == len(labels))
         self.orientations_ = {}
         self.rank_refs_ = {}
         self.natural_stats_ = {}
         for col in available:
             vals = cal_signals[col].to_numpy(dtype=float)
-            if labels.sum() == 0 or labels.sum() == len(labels):
+            if self.degenerate_calibration_:
                 orientation = 1
             else:
                 orientation = 1 if float(vals[labels].mean()) >= float(vals[~labels].mean()) else -1
@@ -154,6 +156,14 @@ class CalibrationSelectedRanker:
             oriented = orientation * vals
             self.rank_refs_[col] = np.sort(oriented)
             self.natural_stats_[col] = (float(np.mean(oriented)), max(float(np.std(oriented)), 1e-6))
+
+        if self.degenerate_calibration_:
+            # No supervised target variation on calibration: fall back to symmetric unsupervised
+            # rank aggregation instead of breaking exact ties alphabetically.
+            self.best_column_ = available[0]
+            self.logistic_ = None
+            self.selected_candidate_ = "rank_mean"
+            return
 
         single_candidates = []
         for col in available:

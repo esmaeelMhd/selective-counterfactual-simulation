@@ -22,14 +22,14 @@
       "G3a_signal_beats_support": true,
       "G3b_family_divergence": true,
       "G3b_max_gap": 0.5833333333333334,
-      "G3c_rmse_vs_event_gap": false
+      "G3c_rmse_vs_event_gap": true
     },
     "passed": true
   },
   "G4_budget": {
     "cpu_budget_seconds": 1800.0,
     "passed": true,
-    "runtime_seconds": 38.427724624983966
+    "runtime_seconds": 37.0216867076233
   },
   "all_passed": true
 }

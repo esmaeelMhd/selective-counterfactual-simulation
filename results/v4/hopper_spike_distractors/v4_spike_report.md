@@ -8,8 +8,8 @@ Label: **exploratory**. Evaluates Option A + small JEPA expansion gates (G1-G4) 
 | --- | :---: | --- |
 | **G1: Eligibility** | True | reconstructive=['ensemble_mlp', 'rssm_v4_ensemble'], latent=['jepa_latent'] |
 | **G2: Non-Ceiling (`pool_boundary`)** | True | bad_event_share=0.3649, support_only@10%=0.3593, support_only@25%=0.3793 |
-| **G3: Separation** | True | G3a=True (uncertainty_only@0.1=0.3240740740740741), G3b=True (max_gap=0.5833), G3c=False |
-| **G4: CPU Budget** | True | runtime=38.4s / 1800s |
+| **G3: Separation** | True | G3a=True (uncertainty_only@0.1=0.3240740740740741), G3b=True (max_gap=0.5833), G3c=True |
+| **G4: CPU Budget** | True | runtime=37.0s / 1800s |
 | **Overall Expansion Ready** | **True** | seeds=[0, 1, 2], coverages=[0.05, 0.1, 0.25, 0.5] |
 
 ## Model Eligibility (Pooled `judge_calibration_id`)
@@ -23,7 +23,7 @@ Label: **exploratory**. Evaluates Option A + small JEPA expansion gates (G1-G4) 
 | rssm_v4_ensemble | reconstructive | 0.3382 | 0.7481 | 0.0738 | 0.8437 | True |
 | jepa_latent | latent | N/A | 0.8985 | 0.0714 | 0.9544 | True |
 
-Calibration-derived `bad_rmse` threshold (standardized physical channels): **2.4383** (`2x p99`; calibration bad share = `0.0000`).
+Calibration-derived `bad_rmse` threshold (standardized physical channels): **2.4383** (`2x p99`; calibration bad share = `0.0000` — degenerate calibration share (<1% or >99%), so `calibration_selected_ranker` uses unsupervised `rank_mean`).
 
 ## `pool_boundary` — `bad_event` (Mean FAR across seeds)
 
@@ -63,14 +63,14 @@ Calibration-derived `bad_rmse` threshold (standardized physical channels): **2.4
 
 | model_id | eligible | cov | random_baseline | support_only | state_action_support | uncertainty_only | latent_ood_mahalanobis | event_prob_margin | calibration_selected_ranker |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ensemble_mlp | True | 0.10 | 0.0167 | 0.0000 | 0.0167 | 0.0000 | — | 0.0213 | 0.0213 |
-| ensemble_mlp | True | 0.25 | 0.0089 | 0.0000 | 0.0111 | 0.0000 | — | 0.0213 | 0.0213 |
+| ensemble_mlp | True | 0.10 | 0.0167 | 0.0000 | 0.0167 | 0.0000 | — | 0.0213 | 0.0000 |
+| ensemble_mlp | True | 0.25 | 0.0089 | 0.0000 | 0.0111 | 0.0000 | — | 0.0213 | 0.0000 |
 | hold_last | False | 0.10 | 0.0556 | 0.0167 | 0.0000 | — | — | — | 0.0167 |
 | hold_last | False | 0.25 | 0.0511 | 0.0233 | 0.0178 | — | — | — | 0.0233 |
 | linear_narx | False | 0.10 | 0.2611 | 0.2139 | 0.0722 | — | — | — | 0.1000 |
-| linear_narx | False | 0.25 | 0.2533 | 0.2233 | 0.1356 | — | — | — | 0.1600 |
-| rssm_v4_ensemble | True | 0.10 | 0.0944 | 0.0278 | 0.0000 | 0.0000 | 0.0000 | 0.0768 | 0.0768 |
-| rssm_v4_ensemble | True | 0.25 | 0.0889 | 0.0367 | 0.0133 | 0.0200 | 0.0267 | 0.0688 | 0.0688 |
+| linear_narx | False | 0.25 | 0.2533 | 0.2233 | 0.1356 | — | — | — | 0.1622 |
+| rssm_v4_ensemble | True | 0.10 | 0.0944 | 0.0278 | 0.0000 | 0.0000 | 0.0000 | 0.0768 | 0.0000 |
+| rssm_v4_ensemble | True | 0.25 | 0.0889 | 0.0367 | 0.0133 | 0.0200 | 0.0267 | 0.0688 | 0.0156 |
 
 ## `pool_all` — `bad_event` (Mean FAR across seeds)
 
@@ -110,11 +110,11 @@ Calibration-derived `bad_rmse` threshold (standardized physical channels): **2.4
 
 | model_id | eligible | cov | random_baseline | support_only | state_action_support | uncertainty_only | latent_ood_mahalanobis | event_prob_margin | calibration_selected_ranker |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ensemble_mlp | True | 0.10 | 0.1100 | 0.0000 | 0.0133 | 0.0000 | — | 0.2287 | 0.2287 |
-| ensemble_mlp | True | 0.25 | 0.1387 | 0.0027 | 0.0107 | 0.0000 | — | 0.2287 | 0.2287 |
+| ensemble_mlp | True | 0.10 | 0.1100 | 0.0000 | 0.0133 | 0.0000 | — | 0.2287 | 0.0000 |
+| ensemble_mlp | True | 0.25 | 0.1387 | 0.0027 | 0.0107 | 0.0000 | — | 0.2287 | 0.0013 |
 | hold_last | False | 0.10 | 0.2467 | 0.0200 | 0.0100 | — | — | — | 0.0367 |
 | hold_last | False | 0.25 | 0.2280 | 0.0307 | 0.0267 | — | — | — | 0.0400 |
 | linear_narx | False | 0.10 | 0.4067 | 0.2400 | 0.1033 | — | — | — | 0.1333 |
-| linear_narx | False | 0.25 | 0.4027 | 0.2400 | 0.1760 | — | — | — | 0.1960 |
-| rssm_v4_ensemble | True | 0.10 | 0.2133 | 0.0333 | 0.0100 | 0.0000 | 0.0167 | 0.2308 | 0.2308 |
-| rssm_v4_ensemble | True | 0.25 | 0.2200 | 0.0493 | 0.0307 | 0.0453 | 0.0347 | 0.2210 | 0.2210 |
+| linear_narx | False | 0.25 | 0.4027 | 0.2400 | 0.1760 | — | — | — | 0.1973 |
+| rssm_v4_ensemble | True | 0.10 | 0.2133 | 0.0333 | 0.0100 | 0.0000 | 0.0167 | 0.2308 | 0.0100 |
+| rssm_v4_ensemble | True | 0.25 | 0.2200 | 0.0493 | 0.0307 | 0.0453 | 0.0347 | 0.2210 | 0.0373 |

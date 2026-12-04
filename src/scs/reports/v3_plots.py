@@ -192,7 +192,7 @@ def build_stage_b_hero_figure(
         arrowprops={"arrowstyle": "->", "color": "#D95F02", "lw": 1.1},
     )
     axes[1].annotate(
-        "All judges >= random\nby 25% coverage",
+        "All judges >= random\nat 25% coverage",
         xy=(2.0, prim_ev_25_all),
         xytext=(2.05, 0.095),
         fontsize=8.0,
@@ -440,7 +440,7 @@ def build_event_aware_figure(
     ax_b.spines["right"].set_visible(False)
     ax_b.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="#DCE1E5", fontsize=7.2)
 
-    # Panel (c): 90% split-conformal abstention FAR by shift regime
+    # Panel (c): Simultaneous 90% split-conformal marginal risk P(bad & accept) vs. conditional FAR
     ax_c = axes[2]
     ax_c.set_facecolor("#FAFAFA")
     splits = [
@@ -451,40 +451,121 @@ def build_event_aware_figure(
     ]
     bar_x = np.arange(len(splits), dtype=float)
     width = 0.36
-    ens_fars, ens_covs, lstm_fars, lstm_covs = [], [], [], []
+    ens_margs, ens_fars, ens_covs = [], [], []
+    lstm_margs, lstm_fars, lstm_covs = [], [], []
     for sp, _ in splits:
         e_sub = conf[(conf["model_id"] == "ensemble_lstm") & (conf["split"] == sp)]
         l_sub = conf[(conf["model_id"] == "lstm_world") & (conf["split"] == sp)]
+        e_marg = (
+            e_sub["marginal_false_accept_rate"].astype(float)
+            if "marginal_false_accept_rate" in e_sub.columns
+            else e_sub["coverage"].astype(float) * e_sub["false_accept_rate"].fillna(0.0).astype(float)
+        )
+        l_marg = (
+            l_sub["marginal_false_accept_rate"].astype(float)
+            if "marginal_false_accept_rate" in l_sub.columns
+            else l_sub["coverage"].astype(float) * l_sub["false_accept_rate"].fillna(0.0).astype(float)
+        )
+        ens_margs.append(float(e_marg.mean()))
         ens_fars.append(float(e_sub["false_accept_rate"].dropna().mean()))
         ens_covs.append(float(e_sub["coverage"].mean()))
+        lstm_margs.append(float(l_marg.mean()))
         lstm_fars.append(float(l_sub["false_accept_rate"].dropna().mean()))
         lstm_covs.append(float(l_sub["coverage"].mean()))
 
-    bars_e = ax_c.bar(bar_x - width / 2, ens_fars, width, label="ensemble_lstm (studentized)", color="#1B9E77", zorder=3)
-    bars_l = ax_c.bar(bar_x + width / 2, lstm_fars, width, label="lstm_world (unstudentized)", color="#C0392B", alpha=0.85, zorder=3)
-    ax_c.axhline(0.10, color="#2C3E50", linestyle="--", linewidth=1.2, zorder=4, label="Nominal alpha = 0.10")
-    for bar, cov in zip(bars_e, ens_covs, strict=True):
-        ax_c.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.008, f"{cov:.0%}\ncov", ha="center", va="bottom", fontsize=7.1, color="#145A32")
-    for bar, cov in zip(bars_l, lstm_covs, strict=True):
-        ax_c.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.008, f"{cov:.0%}\ncov", ha="center", va="bottom", fontsize=7.1, color="#922B21")
+    bars_e = ax_c.bar(
+        bar_x - width / 2,
+        ens_margs,
+        width,
+        label="ensemble_lstm marginal P(bad & acc)",
+        color="#1B9E77",
+        zorder=3,
+    )
+    bars_l = ax_c.bar(
+        bar_x + width / 2,
+        lstm_margs,
+        width,
+        label="lstm_world marginal P(bad & acc)",
+        color="#C0392B",
+        alpha=0.85,
+        zorder=3,
+    )
+    ax_c.scatter(
+        bar_x - width / 2,
+        ens_fars,
+        marker="D",
+        s=30,
+        facecolors="white",
+        edgecolors="#145A32",
+        linewidths=1.4,
+        zorder=5,
+        label="Conditional FAR P(bad | acc)",
+    )
+    ax_c.scatter(
+        bar_x + width / 2,
+        lstm_fars,
+        marker="D",
+        s=30,
+        facecolors="white",
+        edgecolors="#922B21",
+        linewidths=1.4,
+        zorder=5,
+    )
+    ax_c.axhline(
+        0.10,
+        color="#2C3E50",
+        linestyle="--",
+        linewidth=1.2,
+        zorder=4,
+        label="Nominal marginal bound (alpha = 0.10)",
+    )
+    ymax_c = max(0.54, max(ens_fars + lstm_fars + ens_margs + lstm_margs) + 0.13)
+    for bar, far, cov in zip(bars_e, ens_fars, ens_covs, strict=True):
+        top = max(bar.get_height(), far if np.isfinite(far) else 0.0)
+        label_y = top + 0.015
+        if 0.068 <= label_y <= 0.106:
+            label_y = 0.110
+        ax_c.text(
+            bar.get_x() + bar.get_width() / 2,
+            label_y,
+            f"{cov:.0%}\ncov",
+            ha="center",
+            va="bottom",
+            fontsize=6.9,
+            color="#145A32",
+        )
+    for bar, far, cov in zip(bars_l, lstm_fars, lstm_covs, strict=True):
+        top = max(bar.get_height(), far if np.isfinite(far) else 0.0)
+        label_y = top + 0.015
+        if 0.068 <= label_y <= 0.106:
+            label_y = 0.110
+        ax_c.text(
+            bar.get_x() + bar.get_width() / 2,
+            label_y,
+            f"{cov:.0%}\ncov",
+            ha="center",
+            va="bottom",
+            fontsize=6.9,
+            color="#922B21",
+        )
 
-    ax_c.set_title("(c) 90% Split-Conformal Abstention by Shift", fontweight="bold", pad=10)
+    ax_c.set_title("(c) Simultaneous 90% Conformal Abstention", fontweight="bold", pad=10)
     ax_c.set_xticks(bar_x)
     ax_c.set_xticklabels([lbl for _, lbl in splits])
-    ax_c.set_ylabel("Empirical Accepted FAR (bar labels = coverage)")
-    ax_c.set_ylim(0.0, 0.41)
+    ax_c.set_ylabel("Marginal Risk (bars) & Conditional FAR (diamonds)")
+    ax_c.set_ylim(0.0, ymax_c)
     ax_c.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
-    ax_c.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="#DCE1E5", fontsize=7.2)
+    ax_c.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.94, edgecolor="#DCE1E5", fontsize=6.6)
 
     fig.text(
         0.5,
         0.008,
-        "Post-freeze exploratory diagnostic on the same 10 Stage B BSM1 seeds (2,000 test scenarios/seed, calibrated on dry weather only)",
+        "Post-freeze exploratory diagnostic on the same 10 Stage B BSM1 seeds (2,000 test scenarios/seed; simultaneous Bonferroni alpha/5 calibrated on dry weather only)",
         ha="center",
         va="bottom",
-        fontsize=7.8,
+        fontsize=7.6,
         color="#566573",
     )
     fig.tight_layout(rect=(0.0, 0.04, 1.0, 0.99))
@@ -499,4 +580,8 @@ def build_event_aware_figure(
         "ensemble_conformal_far_005": conf_005,
         "ensemble_conformal_far_010": conf_010,
         "ensemble_conformal_far_025": conf_025,
+        "ensemble_marginal_risk_rain_control": ens_margs[-1],
+        "lstm_marginal_risk_rain_control": lstm_margs[-1],
+        "ensemble_cond_far_rain_control": ens_fars[-1],
+        "lstm_cond_far_rain_control": lstm_fars[-1],
     }

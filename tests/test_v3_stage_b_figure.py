@@ -41,9 +41,11 @@ def test_build_event_aware_figure_writes_png_and_matches_diagnostic_far(tmp_path
     png_path = tmp_path / "stage_b_event_aware.png"
     summary = build_event_aware_figure(output_png=png_path)
     assert png_path.is_file() and png_path.stat().st_size > 10_000
-    assert summary["ensemble_conformal_far_005"] == pytest.approx(0.0010, abs=1e-3)
-    assert summary["ensemble_conformal_far_010"] == pytest.approx(0.0080, abs=1e-3)
-    assert summary["ensemble_conformal_far_025"] == pytest.approx(0.0744, abs=1e-3)
+    assert summary["ensemble_conformal_far_005"] == pytest.approx(0.0020, abs=5e-4)
+    assert summary["ensemble_conformal_far_010"] == pytest.approx(0.0075, abs=5e-4)
+    assert summary["ensemble_conformal_far_025"] == pytest.approx(0.0770, abs=5e-4)
+    assert 0.0 <= summary["ensemble_marginal_risk_rain_control"] <= 0.10
+    assert summary["lstm_marginal_risk_rain_control"] > 0.10
 
 
 def test_cli_redirected_output_does_not_clobber_default_event_aware_png(

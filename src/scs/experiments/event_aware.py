@@ -13,7 +13,9 @@ Judges (higher score = refuse first; non-finite rollouts map to ``+inf``):
 - ``event_margin_only``: ``-min_j |M_hat_j - L_j| / rmse_cal_j``
 - ``effluent_uncertainty_only`` (ensemble): ``max_j std_m(M_hat_{m,j}) / L_j``
 - ``event_vote_entropy`` (ensemble): ``max_j H(mean_m 1[M_hat_{m,j} > L_j])``
-- ``conformal_event_margin``: studentized split-conformal margin ``-min_j |M_hat_j - L_j| / (q_{j,1-a} * s_j)``
+- ``conformal_event_margin``: simultaneous Bonferroni studentized split-conformal margin
+  ``-min_j |M_hat_j - L_j| / (q_{j,1-a/C} * s_j)``, guaranteeing marginal joint risk
+  ``P(bad_event & accept) <= a`` under exchangeability (not conditional FAR ``P(bad_event | accept)``).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from scs.experiments.v3 import (
     _tie_aware_risk_curve,
     bootstrap_interval,
     load_v3_config,
+    run_metadata,
 )
 from scs.models.base import predict_rollouts_compat
 from scs.parallel import resolve_workers
@@ -167,7 +170,12 @@ def compute_event_aware_scores(
         cal_scale = np.ones_like(cal_err)
         test_scale = np.ones_like(test_pred_peaks)
 
-    q_cal = split_conformal_quantile(cal_err / cal_scale, alpha=alpha)
+    # Simultaneous Bonferroni correction across the C=len(limits) channels guarantees
+    # P(exists j: |M_j - M_hat_j| > q_{j,1-alpha/C} * s_j) <= alpha under exchangeability,
+    # hence marginal false-accept risk P(bad_event & accept) <= alpha.
+    n_channels = int(len(limits))
+    alpha_channel = float(alpha) / float(n_channels)
+    q_cal = split_conformal_quantile(cal_err / cal_scale, alpha=alpha_channel)
     half_width = q_cal[None, :] * test_scale
     conformal_ratio = abs_margin / np.maximum(half_width, 1e-12)
     min_ratio = np.where(test_ok, np.min(conformal_ratio, axis=-1), -np.inf)
@@ -176,6 +184,8 @@ def compute_event_aware_scores(
     conformal_accept = test_ok & (min_ratio > 1.0)
     meta = {
         "alpha": float(alpha),
+        "alpha_per_channel": alpha_channel,
+        "conformal_method": "bonferroni_simultaneous",
         "cal_rmse": cal_rmse.tolist(),
         "conformal_q": q_cal.tolist(),
         "conformal_accept": conformal_accept,
@@ -230,6 +240,13 @@ def run_stage_b_event_aware_diagnostic(
     event_config = load_event_config(config["event_config"])
     limits = effluent_limits_vector(event_config)
     stage_b = pd.read_csv(Path(stage_b_results_csv))
+    run_meta = run_metadata()
+    stage_b_git_commit = str(stage_b["git_commit"].iloc[0]) if "git_commit" in stage_b.columns and not stage_b.empty else ""
+    stage_b_protocol_sha256 = (
+        str(stage_b["protocol_sha256"].iloc[0])
+        if "protocol_sha256" in stage_b.columns and not stage_b.empty
+        else str(run_meta["protocol_sha256"])
+    )
     coverages = [float(c) for c in config["primary_coverages"]] + [
         float(c) for c in config.get("descriptive_coverages", [])
     ]
@@ -357,6 +374,10 @@ def run_stage_b_event_aware_diagnostic(
                             "bad_share": bad_share,
                             "accepted_count": int(row.accepted_count),
                             "n_scenarios": int(len(bad_event)),
+                            "git_commit": str(run_meta["git_commit"]),
+                            "git_dirty": bool(run_meta["git_dirty"]),
+                            "stage_b_git_commit": stage_b_git_commit,
+                            "stage_b_protocol_sha256": stage_b_protocol_sha256,
                         }
                     )
 
@@ -372,11 +393,17 @@ def run_stage_b_event_aware_diagnostic(
                         "model_id": model_id,
                         "split": split_label,
                         "alpha": float(alpha),
+                        "conformal_method": str(meta["conformal_method"]),
                         "n_scenarios": n_split,
                         "accepted_count": n_acc,
                         "coverage": float(n_acc / max(n_split, 1)),
                         "false_accept_rate": float(np.mean(bad_event[acc_mask])) if n_acc > 0 else float("nan"),
+                        "marginal_false_accept_rate": float(np.sum(bad_event[acc_mask]) / max(n_split, 1)),
                         "split_bad_share": float(np.mean(bad_event[mask])),
+                        "git_commit": str(run_meta["git_commit"]),
+                        "git_dirty": bool(run_meta["git_dirty"]),
+                        "stage_b_git_commit": stage_b_git_commit,
+                        "stage_b_protocol_sha256": stage_b_protocol_sha256,
                     }
                 )
 
@@ -497,9 +524,14 @@ def summarize_event_aware_results(
     conformal_by_split: dict[str, dict[str, Any]] = {}
     for (model_id, split), sgroup in conformal_df.groupby(["model_id", "split"], sort=True):
         valid_far = sgroup["false_accept_rate"].dropna()
+        if "marginal_false_accept_rate" in sgroup.columns:
+            marg = sgroup["marginal_false_accept_rate"].astype(float)
+        else:
+            marg = sgroup["coverage"].astype(float) * sgroup["false_accept_rate"].fillna(0.0).astype(float)
         conformal_by_split.setdefault(str(model_id), {})[str(split)] = {
             "mean_coverage": float(sgroup["coverage"].mean()),
             "mean_far": float(valid_far.mean()) if not valid_far.empty else float("nan"),
+            "mean_marginal_risk": float(marg.mean()),
             "mean_split_bad_share": float(sgroup["split_bad_share"].mean()),
             "seeds_with_accepts": int(len(valid_far)),
         }
@@ -509,7 +541,18 @@ def summarize_event_aware_results(
         if ("alpha" in conformal_df.columns and not conformal_df.empty)
         else 0.10
     )
+    conformal_method = (
+        str(conformal_df["conformal_method"].iloc[0])
+        if ("conformal_method" in conformal_df.columns and not conformal_df.empty)
+        else "bonferroni_simultaneous"
+    )
     provenance: dict[str, Any] = {}
+    for frame in (event_aware_df, conformal_df):
+        if not frame.empty:
+            if "git_commit" not in provenance and "git_commit" in frame.columns:
+                provenance["git_commit"] = str(frame["git_commit"].iloc[0])
+            if "git_dirty" not in provenance and "git_dirty" in frame.columns:
+                provenance["git_dirty"] = bool(frame["git_dirty"].iloc[0])
     if not stage_b_df.empty:
         if "git_commit" in stage_b_df.columns:
             provenance["stage_b_git_commit"] = str(stage_b_df["git_commit"].iloc[0])
@@ -521,6 +564,7 @@ def summarize_event_aware_results(
     return {
         "label": "post_freeze_exploratory_diagnostic",
         "alpha": alpha,
+        "conformal_method": conformal_method,
         "models": list(ELIGIBLE_MODELS),
         "provenance": provenance,
         "by_judge": by_judge,
