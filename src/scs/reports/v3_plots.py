@@ -519,12 +519,15 @@ def build_event_aware_figure(
         zorder=4,
         label="Nominal marginal bound (alpha = 0.10)",
     )
-    ymax_c = max(0.36, max(ens_fars + lstm_fars + ens_margs + lstm_margs) + 0.12)
+    ymax_c = max(0.54, max(ens_fars + lstm_fars + ens_margs + lstm_margs) + 0.13)
     for bar, far, cov in zip(bars_e, ens_fars, ens_covs, strict=True):
         top = max(bar.get_height(), far if np.isfinite(far) else 0.0)
+        label_y = top + 0.015
+        if 0.068 <= label_y <= 0.106:
+            label_y = 0.110
         ax_c.text(
             bar.get_x() + bar.get_width() / 2,
-            top + 0.014,
+            label_y,
             f"{cov:.0%}\ncov",
             ha="center",
             va="bottom",
@@ -533,9 +536,12 @@ def build_event_aware_figure(
         )
     for bar, far, cov in zip(bars_l, lstm_fars, lstm_covs, strict=True):
         top = max(bar.get_height(), far if np.isfinite(far) else 0.0)
+        label_y = top + 0.015
+        if 0.068 <= label_y <= 0.106:
+            label_y = 0.110
         ax_c.text(
             bar.get_x() + bar.get_width() / 2,
-            top + 0.014,
+            label_y,
             f"{cov:.0%}\ncov",
             ha="center",
             va="bottom",
@@ -551,7 +557,7 @@ def build_event_aware_figure(
     ax_c.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
-    ax_c.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="#DCE1E5", fontsize=6.7)
+    ax_c.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.94, edgecolor="#DCE1E5", fontsize=6.6)
 
     fig.text(
         0.5,
