@@ -110,17 +110,14 @@ class MySimulator:
 
 | Path | Content |
 |---|---|
-| `src/scs/systems/` | `bsm1` (136-state plant via `bsm2-python`), `two_tank`, `cstr`, `heat_exchanger`, and `hopper_safety` |
-| `src/scs/models/` | Simulator interfaces and models (`hold_last`, `linear_narx`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `recurrent_world`, `rssm_v4`, `jepa_world`) |
+| `src/scs/systems/` | `bsm1` (136-state plant via `bsm2-python`), `two_tank`, `cstr`, `heat_exchanger` |
+| `src/scs/models/` | Simulator interfaces and models (`hold_last`, `linear_narx`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `recurrent_world`) |
 | `src/scs/validators/` | Refusal signals (`support`, `uncertainty`, `disagreement`, `invariants`, `repair`, `judges`) |
-| `src/scs/judges/` | Modular refusal judges (latent OOD, event-margin, calibration rankers) |
-| `src/scs/experiments/` | Benchmark runners (`v3.py`, `event_aware.py`, `v4.py`, `registry.py`) |
+| `src/scs/experiments/` | Benchmark runners (`v3.py`, `event_aware.py`, `registry.py`) |
 | `src/scs/reports/` | Figure builders (`v3_plots.py`) |
 | `configs/`, `scripts/` | Experiment configs and CLI entry points |
 | `docs/v3/`, `results/v3/` | Pre-registered BSM1 protocol, figures, and committed ODE/BSM1 results |
 | `tests/` | Unit, physics, split-leakage, parallelism, and conformal-validity tests |
-
-Early continuous-control experiments on `Hopper-v5` (`ensemble_mlp`, `rssm_v4_ensemble`, `jepa_latent`) live under `configs/v4/`, `docs/v4/`, and `results/v4/`.
 
 ## Limitations
 
