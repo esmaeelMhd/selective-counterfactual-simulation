@@ -7,12 +7,15 @@ import pytest
 
 from scs.experiments.event_aware import bad_event_from_peaks, split_conformal_quantile
 from scs.experiments.selective_risk import (
+    bsm1_exogenous_covariates,
     bsm1_observable_covariates,
     clopper_pearson_ucb,
+    coverage_adaptive_conformal_accept,
     estimate_density_ratios,
     kish_effective_sample_size,
     label_free_event_risk_score,
     ltt_conditional_far,
+    max_channel_conformal_accept,
     rcps_marginal_risk,
     weighted_bernoulli_pvalue,
     weighted_ltt_conditional_far,
@@ -275,16 +278,49 @@ def test_evaluate_selective_risk_methods_outputs_all_methods_and_splits() -> Non
     splits = {r["split"] for r in rows}
     assert methods == {
         "bonferroni_split_conformal",
+        "max_channel_conformal",
+        "coverage_adaptive_conformal",
         "weighted_split_conformal",
         "rcps_marginal",
         "ltt_conditional_fsd",
         "ltt_conditional_bonf",
         "weighted_ltt_fsd",
-        "ltt_ood_gated",
     }
     assert splits == {"all", "split_id", "split_shift"}
     shift_rows = [r for r in rows if r["split"] == "split_shift"]
     id_rows = [r for r in rows if r["split"] == "split_id"]
     assert shift_rows[0]["domain_auc"] > id_rows[0]["domain_auc"] + 0.3
     assert shift_rows[0]["kish_ess"] < id_rows[0]["kish_ess"]
+
+
+def test_max_channel_and_coverage_adaptive_conformal_validity() -> None:
+    rng = np.random.default_rng(808)
+    n_cal, n_test = 200, 300
+    marg_max, cond_ada = [], []
+    for _ in range(40):
+        # Predictions moderately spread around limits so acceptance rate is non-trivial (~30-60%).
+        cal_pred = LIMITS[None, :] + rng.normal(0.0, 3.0, size=(n_cal, 5))
+        test_pred = LIMITS[None, :] + rng.normal(0.0, 3.0, size=(n_test, 5))
+        cal_true = cal_pred + rng.standard_t(df=5, size=(n_cal, 5)) * 0.25
+        test_true = test_pred + rng.standard_t(df=5, size=(n_test, 5)) * 0.25
+        ones_c, ones_t = np.ones((n_cal, 5)), np.ones((n_test, 5))
+        acc_max, _ = max_channel_conformal_accept(
+            cal_true, cal_pred, test_pred, LIMITS,
+            cal_finite=np.ones(n_cal, dtype=bool), test_finite=np.ones(n_test, dtype=bool),
+            cal_scale=ones_c, test_scale=ones_t, alpha=0.10,
+        )
+        acc_ada, _ = coverage_adaptive_conformal_accept(
+            cal_true, cal_pred, test_pred, LIMITS,
+            cal_finite=np.ones(n_cal, dtype=bool), test_finite=np.ones(n_test, dtype=bool),
+            cal_scale=ones_c, test_scale=ones_t, alpha=0.10,
+        )
+        bad = bad_event_from_peaks(test_true, test_pred, LIMITS)
+        marg_max.append(float(np.mean(bad & acc_max)))
+        if np.any(acc_ada):
+            cond_ada.append(float(np.mean(bad[acc_ada])))
+
+    assert float(np.mean(marg_max)) <= 0.10
+    assert cond_ada and float(np.mean(cond_ada)) <= 0.10
+    assert bsm1_exogenous_covariates(np.zeros((3, 5, 5)), np.zeros((3, 5, 21))).shape == (3, 8)
+
 

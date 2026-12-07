@@ -34,9 +34,11 @@ from scs.experiments.event_aware import (
 from scs.experiments.registry import load_event_config, make_model_for_config, split_role
 from scs.experiments.selective_risk import (
     bsm1_observable_covariates,
+    coverage_adaptive_conformal_accept,
     estimate_density_ratios,
     label_free_event_risk_score,
     ltt_conditional_far,
+    max_channel_conformal_accept,
     rcps_marginal_risk,
     weighted_ltt_conditional_far,
     weighted_split_conformal_accept,
@@ -225,7 +227,20 @@ def evaluate_selective_risk_methods(
     )
     bonf_accept_all = np.asarray(base_meta["conformal_accept"], dtype=bool)
 
-    # Unweighted PAC methods calibrated once on dry calibration (do not depend on test covariates).
+    # Unweighted supremum simultaneous split conformal (exact marginal risk <= alpha without Bonferroni factor).
+    max_conf_accept_all, _ = max_channel_conformal_accept(
+        cal_true_peaks,
+        cal_pred_peaks,
+        test_pred_peaks,
+        limits,
+        cal_finite=cal_finite,
+        test_finite=test_finite,
+        cal_scale=cal_scale,
+        test_scale=test_scale,
+        alpha=alpha,
+    )
+
+    # Unweighted binary-event PAC methods calibrated once on dry calibration.
     rcps_lam, _ = rcps_marginal_risk(cal_scores, cal_bad, alpha=alpha, delta=delta)
     rcps_accept_all = test_finite & (test_scores <= rcps_lam)
 
@@ -235,8 +250,10 @@ def evaluate_selective_risk_methods(
     ltt_bonf_lam, _ = ltt_conditional_far(cal_scores, cal_bad, alpha=alpha, delta=delta, procedure="bonferroni")
     ltt_bonf_accept_all = test_finite & (test_scores <= ltt_bonf_lam)
 
-    n_ch = int(len(limits))
-    alpha_ch = float(alpha) / float(n_ch)
+    # Use the 8 exogenous intervention/disturbance covariates (actions + influent) for covariate-shift ratios
+    # so density ratios measure physical shift rather than weekday/weekend initial-state timestamps.
+    exog_dim = min(8, int(cal_covariates.shape[1]))
+    cal_exog = cal_covariates[:, :exog_dim]
 
     split_names = sorted({str(s) for s in test_split_labels.tolist()})
     rows: list[dict[str, Any]] = []
@@ -248,12 +265,25 @@ def evaluate_selective_risk_methods(
         sub_fin = test_finite[mask]
         sub_scale = test_scale[mask]
         sub_scores = test_scores[mask]
-        sub_cov = test_covariates[mask]
+        sub_exog = test_covariates[mask, :exog_dim]
         n_split = int(len(sub_bad))
 
-        # Cross-fitted covariate density ratio strictly from unlabeled covariates.
+        # Cross-fitted covariate density ratio strictly from unlabeled exogenous covariates.
         cal_w, test_w, dom_diag = estimate_density_ratios(
-            cal_covariates, sub_cov, reg_c=1.0, clip_eps=1e-3, n_folds=5, random_state=int(seed)
+            cal_exog, sub_exog, reg_c=1.0, clip_eps=1e-3, n_folds=5, random_state=int(seed)
+        )
+
+        # Coverage-adaptive selective conformal targeting conditional FAR <= alpha via unlabeled test coverage.
+        cov_adapt_acc, _ = coverage_adaptive_conformal_accept(
+            cal_true_peaks,
+            cal_pred_peaks,
+            sub_pred,
+            limits,
+            cal_finite=cal_finite,
+            test_finite=sub_fin,
+            cal_scale=cal_scale,
+            test_scale=sub_scale,
+            alpha=alpha,
         )
 
         # Tibshirani et al. (2019) weighted simultaneous split conformal.
@@ -270,26 +300,22 @@ def evaluate_selective_risk_methods(
             test_weights=test_w,
             alpha=alpha,
         )
-        p_inf = np.asarray(w_conf_meta["p_inf"], dtype=float)
-        in_support = p_inf <= alpha_ch
 
-        # Importance-weighted LTT (exact heterogeneous Chernoff/Hoeffding finite-sample p-values).
+        # Importance-weighted binary-event LTT (exact heterogeneous Chernoff/Hoeffding finite-sample p-values).
         w_ltt_lam, _ = weighted_ltt_conditional_far(
             cal_scores, cal_bad, cal_w, alpha=alpha, delta=delta, procedure="fsd"
         )
         w_ltt_acc = sub_fin & (sub_scores <= w_ltt_lam)
 
-        # Dry LTT combined with covariate-shift out-of-support refusal gate (p_inf <= alpha/C).
-        ltt_ood_acc = ltt_fsd_accept_all[mask] & in_support
-
         method_accepts = {
             "bonferroni_split_conformal": bonf_accept_all[mask],
+            "max_channel_conformal": max_conf_accept_all[mask],
+            "coverage_adaptive_conformal": cov_adapt_acc,
             "weighted_split_conformal": w_conf_acc,
             "rcps_marginal": rcps_accept_all[mask],
             "ltt_conditional_fsd": ltt_fsd_accept_all[mask],
             "ltt_conditional_bonf": ltt_bonf_accept_all[mask],
             "weighted_ltt_fsd": w_ltt_acc,
-            "ltt_ood_gated": ltt_ood_acc,
         }
 
         for method_id, acc in method_accepts.items():
@@ -438,10 +464,10 @@ def run_bsm1_followup(
         cal_true_peaks = np.concatenate([effluent_peaks(cal_batches[s].states) for s in cal_split_names], axis=0)
         test_true_peaks = np.concatenate([effluent_peaks(test_batches[s].states) for s in test_split_names], axis=0)
         cal_split_labels = np.concatenate(
-            [np.full(cal_batches[s].n_trajectories, s, dtype=str) for s in cal_split_names], axis=0
+            [np.array([s] * cal_batches[s].n_trajectories) for s in cal_split_names], axis=0
         )
         test_split_labels = np.concatenate(
-            [np.full(test_batches[s].n_trajectories, s, dtype=str) for s in test_split_names], axis=0
+            [np.array([s] * test_batches[s].n_trajectories) for s in test_split_names], axis=0
         )
         cal_covariates = np.concatenate(
             [

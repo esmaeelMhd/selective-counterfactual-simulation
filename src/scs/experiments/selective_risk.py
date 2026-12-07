@@ -6,18 +6,22 @@ Compares marginal-risk and conditional-FAR abstention calibrators at target risk
 1. ``bonferroni_split_conformal``: simultaneous Bonferroni split conformal
    (``alpha / C`` per effluent channel), controlling marginal joint risk
    ``P(bad_event & accept) <= alpha`` under exchangeability.
-2. ``weighted_split_conformal``: Tibshirani et al. (2019) covariate-shift weighted
+2. ``max_channel_conformal``: supremum simultaneous split conformal on
+   ``E_i = max_j |M_{i,j} - M_hat_{i,j}| / s_{i,j}``, matching the exact finite-sample
+   marginal guarantee ``P(bad_event & accept) <= alpha`` without ``C``-fold Bonferroni loss.
+3. ``coverage_adaptive_conformal``: selective plug-in calibration over ``max_channel_conformal``
+   choosing the largest ``alpha' = k / (n_cal + 1) <= alpha`` with
+   ``alpha' <= alpha * cov_hat_test(alpha')`` (using unlabeled test coverage only) to target
+   conditional FAR ``P(bad_event | accept) = marginal_risk / coverage <= alpha``.
+4. ``weighted_split_conformal``: Tibshirani et al. (2019) covariate-shift weighted
    simultaneous split conformal with cross-fitted density ratios
-   ``w(x) = p_test(x) / p_cal(x)`` from observable scenario covariates only;
-   automatically refuses out-of-support test points when ``p_inf(x) > alpha / C``.
-3. ``rcps_marginal``: Bates et al. (2021) Risk-Controlling Prediction Sets with
-   exact Clopper-Pearson UCB for monotone marginal risk ``P(bad & accept) <= alpha``.
-4. ``ltt_conditional``: Angelopoulos et al. (2022) Learn-Then-Test with exact
-   finite-sample Binomial p-values and Fixed-Sequence Testing (FSD) or Bonferroni
-   for non-monotone conditional FAR ``P(bad_event | accept) <= alpha``.
-5. ``weighted_ltt_conditional`` (+ optional OOD support gate): importance-weighted
-   LTT using exact heterogeneous weighted Chernoff/Hoeffding finite-sample p-values
-   for ``E_test[Y | accept] <= alpha`` under covariate shift.
+   ``w(u, d) = p_test(u, d) / p_cal(u, d)`` from exogenous intervention/disturbance
+   covariates only; automatically refuses out-of-support points when ``p_inf > alpha / C``.
+5. ``rcps_marginal``: Bates et al. (2021) binary-event RCPS with exact Clopper-Pearson UCB.
+6. ``ltt_conditional``: Angelopoulos et al. (2022) binary-event Learn-Then-Test (FSD /
+   Bonferroni) with exact finite-sample Binomial p-values for conditional FAR.
+7. ``weighted_ltt_conditional``: importance-weighted binary-event LTT using exact
+   heterogeneous weighted Chernoff/Hoeffding finite-sample p-values.
 
 Shapes:
 - ``peaks``: ``(N, C)`` peak effluent values (``C = 5`` on BSM1)
@@ -44,6 +48,26 @@ from sklearn.preprocessing import StandardScaler
 from scs.systems.bsm1 import FLOW_INDEX, effluent_measurements
 
 
+def bsm1_exogenous_covariates(
+    actions: np.ndarray,
+    disturbances: np.ndarray,
+) -> np.ndarray:
+    """Extract exogenous intervention/disturbance covariates ``(N, 8)`` (actions + influent only).
+
+    Features: aerated reactor KLa means (3), influent flow mean/max/std (3), influent COD & S_NH means (2).
+    """
+    act = np.asarray(actions, dtype=float)
+    dist = np.asarray(disturbances, dtype=float)
+    if act.ndim != 3 or dist.ndim != 3 or act.shape[0] != dist.shape[0]:
+        raise ValueError("expected actions (N, T, Da) and disturbances (N, T, Dd) with matching N")
+    kla_mean = act[:, :, 2:].mean(axis=1)  # (N, 3)
+    flow = dist[:, :, FLOW_INDEX]  # (N, T)
+    flow_stats = np.column_stack([flow.mean(axis=1), flow.max(axis=1), flow.std(axis=1)])  # (N, 3)
+    influent_cod = dist[:, :, :7].sum(axis=-1).mean(axis=1)  # (N,)
+    influent_snh = dist[:, :, 9].mean(axis=1)  # (N,)
+    return np.column_stack([kla_mean, flow_stats, influent_cod, influent_snh])
+
+
 def bsm1_observable_covariates(
     initial_states: np.ndarray,
     actions: np.ndarray,
@@ -51,27 +75,15 @@ def bsm1_observable_covariates(
 ) -> np.ndarray:
     """Extract observable scenario covariates ``(N, 13)`` strictly without future states or labels.
 
-    Features:
-    - aerated reactor KLa means (3): ``actions[:, :, 2:].mean(axis=1)``
-    - influent flow mean, max, std (3): ``disturbances[:, :, FLOW_INDEX]``
-    - influent COD and S_NH means (2)
-    - initial 5 regulated effluent measurements at ``t = 0`` (5)
+    First 8 columns are ``bsm1_exogenous_covariates(actions, disturbances)`` followed by the
+    5 initial regulated effluent measurements at ``t = 0``.
     """
     s0 = np.asarray(initial_states, dtype=float)
-    act = np.asarray(actions, dtype=float)
-    dist = np.asarray(disturbances, dtype=float)
-    if s0.ndim != 2 or act.ndim != 3 or dist.ndim != 3:
-        raise ValueError("expected initial_states (N, Ds), actions (N, T, Da), disturbances (N, T, Dd)")
-    if not (s0.shape[0] == act.shape[0] == dist.shape[0]):
-        raise ValueError("batch sizes of initial_states, actions, and disturbances must match")
-
-    kla_mean = act[:, :, 2:].mean(axis=1)  # (N, 3)
-    flow = dist[:, :, FLOW_INDEX]  # (N, T)
-    flow_stats = np.column_stack([flow.mean(axis=1), flow.max(axis=1), flow.std(axis=1)])  # (N, 3)
-    influent_cod = dist[:, :, :7].sum(axis=-1).mean(axis=1)  # (N,)
-    influent_snh = dist[:, :, 9].mean(axis=1)  # (N,)
+    if s0.ndim != 2 or s0.shape[0] != np.asarray(actions).shape[0]:
+        raise ValueError("initial_states must have shape (N, Ds) matching actions batch size")
+    exog = bsm1_exogenous_covariates(actions, disturbances)
     init_eff = effluent_measurements(s0)  # (N, 5)
-    return np.column_stack([kla_mean, flow_stats, influent_cod, influent_snh, init_eff])
+    return np.column_stack([exog, init_eff])
 
 
 def kish_effective_sample_size(weights: np.ndarray) -> float:
@@ -274,6 +286,111 @@ def weighted_split_conformal_accept(
         "alpha_per_channel": alpha_ch,
         "ood_refused_fraction": float(np.mean(p_inf > alpha_ch)),
         "p_inf": p_inf,
+    }
+
+
+def max_channel_conformal_accept(
+    cal_true_peaks: np.ndarray,
+    cal_pred_peaks: np.ndarray,
+    test_pred_peaks: np.ndarray,
+    limits: np.ndarray,
+    *,
+    cal_finite: np.ndarray,
+    test_finite: np.ndarray,
+    cal_scale: np.ndarray,
+    test_scale: np.ndarray,
+    alpha: float = 0.10,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Supremum simultaneous split conformal on ``E_i = max_j |M_{i,j} - M_hat_{i,j}| / s_{i,j}``.
+
+    Guarantees ``P(bad_event & accept) <= alpha`` under residual exchangeability across all ``C``
+    effluent channels simultaneously without ``C``-fold Bonferroni conservatism.
+    """
+    if not (0.0 < alpha < 1.0):
+        raise ValueError("alpha must lie in (0, 1)")
+    cal_ok = np.asarray(cal_finite, dtype=bool)
+    test_ok = np.asarray(test_finite, dtype=bool)
+    if not np.any(cal_ok):
+        raise RuntimeError("no finite calibration predictions")
+    lim = np.asarray(limits, dtype=float)
+    cal_err = np.abs(np.asarray(cal_pred_peaks, dtype=float)[cal_ok] - np.asarray(cal_true_peaks, dtype=float)[cal_ok])
+    cal_max = np.max(cal_err / np.maximum(np.asarray(cal_scale, dtype=float)[cal_ok], 1e-12), axis=-1)
+    n_cal = int(len(cal_max))
+    rank = int(math.ceil((n_cal + 1) * (1.0 - float(alpha))))
+    if rank > n_cal:
+        q = float("inf")
+    else:
+        ordered = np.sort(np.where(np.isfinite(cal_max), cal_max, np.inf))
+        q = float(max(ordered[rank - 1], 1e-6))
+
+    test_ratio = np.min(
+        np.abs(np.asarray(test_pred_peaks, dtype=float) - lim[None, :])
+        / np.maximum(np.asarray(test_scale, dtype=float), 1e-12),
+        axis=-1,
+    )
+    accept = test_ok & np.isfinite(test_ratio) & (test_ratio > q)
+    return accept, {"alpha": float(alpha), "conformal_q_max": q, "n_cal": n_cal}
+
+
+def coverage_adaptive_conformal_accept(
+    cal_true_peaks: np.ndarray,
+    cal_pred_peaks: np.ndarray,
+    test_pred_peaks: np.ndarray,
+    limits: np.ndarray,
+    *,
+    cal_finite: np.ndarray,
+    test_finite: np.ndarray,
+    cal_scale: np.ndarray,
+    test_scale: np.ndarray,
+    alpha: float = 0.10,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Coverage-adaptive selective conformal calibration targeting conditional FAR ``<= alpha``.
+
+    Scans exact finite-sample supremum conformal ranks ``alpha' = k / (n_cal + 1) <= alpha`` from
+    loosest to strictest and picks the largest ``alpha'`` whose unlabeled test acceptance rate
+    satisfies ``alpha' <= alpha * cov_hat_test(alpha')`` (so ``marginal_risk / coverage <= alpha``
+    when residual exchangeability holds). Abstains completely if no rank satisfies the ratio bound.
+    """
+    if not (0.0 < alpha < 1.0):
+        raise ValueError("alpha must lie in (0, 1)")
+    cal_ok = np.asarray(cal_finite, dtype=bool)
+    test_ok = np.asarray(test_finite, dtype=bool)
+    if not np.any(cal_ok):
+        raise RuntimeError("no finite calibration predictions")
+    lim = np.asarray(limits, dtype=float)
+    cal_err = np.abs(np.asarray(cal_pred_peaks, dtype=float)[cal_ok] - np.asarray(cal_true_peaks, dtype=float)[cal_ok])
+    cal_max = np.max(cal_err / np.maximum(np.asarray(cal_scale, dtype=float)[cal_ok], 1e-12), axis=-1)
+    ordered = np.sort(np.where(np.isfinite(cal_max), cal_max, np.inf))
+    n_cal = int(len(ordered))
+
+    test_ratio = np.min(
+        np.abs(np.asarray(test_pred_peaks, dtype=float) - lim[None, :])
+        / np.maximum(np.asarray(test_scale, dtype=float), 1e-12),
+        axis=-1,
+    )
+    finite_ratio = test_ok & np.isfinite(test_ratio)
+
+    best_accept = np.zeros(len(test_ok), dtype=bool)
+    best_alpha_eff = 0.0
+    best_q = float("inf")
+    max_k = int(math.floor(float(alpha) * (n_cal + 1)))
+    for k in range(max_k, 0, -1):
+        alpha_eff = float(k) / float(n_cal + 1)
+        rank = n_cal + 1 - k  # ceil((n_cal + 1) * (1 - k / (n_cal + 1))) == n_cal + 1 - k
+        q = float(max(ordered[rank - 1], 1e-6))
+        acc = finite_ratio & (test_ratio > q)
+        cov = float(np.mean(acc))
+        if cov > 0.0 and alpha_eff <= float(alpha) * cov + 1e-12:
+            best_accept = acc
+            best_alpha_eff = alpha_eff
+            best_q = q
+            break
+
+    return best_accept, {
+        "alpha": float(alpha),
+        "alpha_eff": best_alpha_eff,
+        "conformal_q_max": best_q,
+        "n_cal": n_cal,
     }
 
 
