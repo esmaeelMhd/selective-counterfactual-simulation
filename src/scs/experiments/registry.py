@@ -144,6 +144,29 @@ def make_model_for_config(model_id: str, seed: int, config: dict[str, Any], syst
             epochs=int(runtime.get("rssm_epochs", 20)),
             **budget,
         )
+    if model_id == "res_mlp_world":
+        from scs.models.res_mlp_world import ResMLPWorldModel
+
+        return ResMLPWorldModel(
+            random_state=seed,
+            hidden_dim=int(runtime.get("res_mlp_hidden", 128)),
+            num_blocks=int(runtime.get("res_mlp_blocks", 2)),
+            epochs=int(runtime.get("res_mlp_epochs", runtime.get("lstm_epochs", 120))),
+            state_noise_std=float(runtime.get("res_mlp_state_noise_std", 0.05)),
+            **budget,
+        )
+    if model_id == "ensemble_res_mlp":
+        from scs.models.ensemble_res_mlp import EnsembleResMLPModel
+
+        return EnsembleResMLPModel(
+            random_state=seed,
+            n_members=int(runtime.get("ensemble_members", 5)),
+            hidden_dim=int(runtime.get("res_mlp_hidden", 128)),
+            num_blocks=int(runtime.get("res_mlp_blocks", 2)),
+            epochs=int(runtime.get("res_mlp_epochs", runtime.get("lstm_epochs", 120))),
+            state_noise_std=float(runtime.get("res_mlp_state_noise_std", 0.05)),
+            **budget,
+        )
     raise ValueError(f"unknown model_id: {model_id}")
 
 
