@@ -54,7 +54,32 @@ To isolate why global trajectory judges failed on `bad_event`, we evaluated four
 
 Simultaneous 90% split-conformal abstention (Bonferroni $\alpha/5 = 0.02$ per effluent channel, calibrated on dry weather only) bounds the marginal joint risk $P(\text{bad event} \land \text{accept}) = \text{coverage} \times \text{FAR} \le \alpha$ under exchangeability. It does not bound the conditional FAR $P(\text{bad event} \mid \text{accept})$. Strict exchangeability also does not hold on BSM1: calibration mixes `dry_id` and `dry_control` (`1.5x–1.8x` aeration) over overlapping 480-step windows (so 1/10 `ensemble_lstm` seeds reaches `0.124` marginal risk even on `dry_holdout`), and rain or stronger control shifts (`1.8x–2.2x`) shift the test distribution further.
 
-On these shifts, studentized `ensemble_lstm` accepts `25.7%` of scenarios overall (`53.2%` dry holdout down to `9.0%` rain + control) and keeps mean marginal risk below `0.10` on every split (`0.021` overall: `0.038` dry holdout, `0.024` dry control, `0.009` rain, `0.013` rain + control), though conditional FAR still hits `0.163` under rain + control (`0.071` overall). Unstudentized `lstm_world` accepts `40.5%` overall (`47.1%` rain + control) and exceeds even the `0.10` marginal bound under rain + control (`0.118`; `0.087` overall), with `0.223` overall conditional FAR (`0.408` dry control, `0.260` rain + control). Target-aligned studentized scoring fixes ranking, while formal guarantees under shift and control of conditional FAR require shift-aware or selective risk control (e.g., weighted conformal, RCPS, or Learn-Then-Test).
+On these shifts, studentized `ensemble_lstm` accepts `25.7%` of scenarios overall (`53.2%` dry holdout down to `9.0%` rain + control) and keeps mean marginal risk below `0.10` on every split (`0.021` overall: `0.038` dry holdout, `0.024` dry control, `0.009` rain, `0.013` rain + control), though conditional FAR still hits `0.163` under rain + control (`0.071` overall). Unstudentized `lstm_world` accepts `40.5%` overall (`47.1%` rain + control) and exceeds even the `0.10` marginal bound under rain + control (`0.118`; `0.087` overall), with `0.223` overall conditional FAR (`0.408` dry control, `0.260` rain + control).
+
+## Multi-Family Replication & Selective Risk Control Under Shift
+
+To test whether these findings hold outside the LSTM family and whether shift-aware selective risk control can hold conditional FAR $P(\text{bad event} \mid \text{accept}) \le 0.10$ under rain + control shift, we evaluated a second, non-recurrent **Markovian Pre-LayerNorm Residual MLP** family (`res_mlp_world`, `ensemble_res_mlp`, trained with state-input noise `0.05` under the same early-stopping and hydraulic-projection budget) alongside the LSTM family across the same 10 cached BSM1 seeds (`results/v3/stage_b_followup/`):
+
+![Multi-family event refusal and shift-aware selective risk control on BSM1](docs/v3/figures/stage_b_followup.png)
+
+- **Second qualifying family:** Both `res_mlp_world` (`0.1624 ± 0.0209`) and `ensemble_res_mlp` (`0.1217 ± 0.0061`) beat `linear_narx` (`0.2308`) and `hold_last` (`0.8749`) on `judge_calibration_id` standardized RMSE (with `ensemble_res_mlp` achieving lower `judge_calibration_control` RMSE than `ensemble_lstm`: `0.4147` vs. `0.5604`).
+- **Mechanism replicates across families:** Without epistemic spread, `event_margin_only` backfires on `ensemble_res_mlp` (`0.592` FAR @ 5% vs. `0.319` random) and `res_mlp_world` (`0.751` @ 5% vs. `0.307` random). Studentizing boundary margin by 5-member effluent spread (`studentized_event_margin`) cuts `bad_event` FAR to **`0.026` @ 5%**, **`0.058` @ 10%**, and **`0.104` @ 25%** on `ensemble_res_mlp` (and **`0.001` / `0.007` / `0.074`** on `ensemble_lstm`).
+- **Why binary-event RCPS and LTT fail under boundary shift:** On dry calibration, effluent peaks lie far from compliance limits (`cal_bad = 0.031` for `ensemble_lstm`, `0.050` for `ensemble_res_mlp`; `0.005` on `cal_id`), so binary-event `rcps_marginal`, `ltt_conditional_fsd`, `ltt_conditional_bonf`, and importance-weighted `weighted_ltt_fsd` certify `77%–99%` coverage and suffer `0.234–0.300` conditional FAR (`10/10` seeds violate $\alpha = 0.10$). Continuous residual conformal avoids this by calibrating physical peak errors $|M_j - \hat{M}_j|/s_j$ and propagating intervals across each limit $L_j$.
+- **Controlling conditional FAR under shift ($\alpha = 0.10, \delta = 0.10$):** Cross-fitted exogenous `(actions, disturbances)` weighted conformal (`weighted_split_conformal`) tightens pooled conditional FAR (`0.063` LSTM, `0.010` ResMLP) and automatically refuses disjoint `1.8x–2.2x` control shifts (`0%` coverage, `0` false accepts). Coverage-adaptive supremum conformal (`coverage_adaptive_conformal`, picking the largest rank $\alpha' = k/(n_{\text{cal}}+1) \le \alpha$ satisfying $\alpha' \le \alpha \cdot \widehat{\text{cov}}_{\text{test}}(\alpha')$ from unlabeled test predictions) holds mean conditional FAR below `0.10` on every accepted split for both ensembles — and automatically abstains when rain + control acceptance becomes too sparse to certify:
+
+| Model | Calibrator (`alpha = 0.10`) | All (`cov` / `cFAR`) | Dry holdout (`cov` / `cFAR`) | Dry control (`cov` / `cFAR`) | Rain (`cov` / `cFAR`) | Rain + control (`cov` / `cFAR`) |
+|---|---|---:|---:|---:|---:|---:|
+| `ensemble_lstm` | `rcps_marginal` (binary) | `98.6%` / `0.255` | `99.1%` / `0.316` | `98.5%` / `0.285` | `98.5%` / `0.177` | `98.4%` / `0.240` |
+| `ensemble_lstm` | `ltt_conditional_fsd` (binary) | `98.6%` / `0.255` | `99.1%` / `0.316` | `98.5%` / `0.285` | `98.5%` / `0.177` | `98.4%` / `0.240` |
+| `ensemble_lstm` | `bonferroni_split_conformal` | `25.7%` / `0.071` | `53.2%` / `0.060` | `26.0%` / `0.066` | `14.6%` / `0.061` | `9.0%` / `0.163` |
+| `ensemble_lstm` | `weighted_split_conformal` | `21.3%` / `0.063` | `4.6%` / `0.110` | `0.0%` / `abs.` | `2.0%` / `0.000` | `0.0%` / `abs.` |
+| `ensemble_lstm` | **`coverage_adaptive_conformal`** | **`19.0%` / `0.039`** | **`51.9%` / `0.063`** | **`19.7%` / `0.056`** | **`8.1%` / `0.022`** | **`0.0%` / `abs.`** |
+| `ensemble_res_mlp` | `ltt_conditional_fsd` (binary) | `97.3%` / `0.299` | `97.4%` / `0.202` | `94.4%` / `0.528` | `99.2%` / `0.218` | `98.1%` / `0.258` |
+| `ensemble_res_mlp` | `bonferroni_split_conformal` | `16.2%` / `0.089` | `29.8%` / `0.003` | `0.3%` / `0.000` | `21.8%` / `0.139` | `13.0%` / `0.201` |
+| `ensemble_res_mlp` | `weighted_split_conformal` | `9.9%` / `0.010` | `3.9%` / `0.014` | `0.0%` / `abs.` | `2.0%` / `0.000` | `0.0%` / `abs.` |
+| `ensemble_res_mlp` | **`coverage_adaptive_conformal`** | **`5.0%` / `0.015`** | **`19.2%` / `0.001`** | **`0.0%` / `abs.`** | **`10.2%` / `0.060`** | **`3.3%` / `0.042`** |
+
+Unstudentized single models (`lstm_world`, `res_mlp_world`) still fail under `coverage_adaptive_conformal` (`res_mlp_world`: `0.258` overall, `0.352` under rain + control) because coverage does not shrink under shift without epistemic spread.
 
 ## Setup & Reproduction
 
@@ -73,7 +98,7 @@ python scripts/v3_build_stage_b_figure.py \
 shasum -a 256 docs/v3/protocol.md   # expected prefix: 3c0005b254f6
 ```
 
-`results/local/` is gitignored; `v3_build_stage_b_figure.py` also writes `results/local/stage_b_event_aware.png` next to `--output`.
+`results/local/` is gitignored; `v3_build_stage_b_figure.py` also writes `stage_b_event_aware.png` and `stage_b_followup.png` next to `--output`.
 
 ### Full Runs
 
@@ -83,16 +108,17 @@ All commands write to `results/local/` so the git tree stays clean (the BSM1 ben
 # 1. ODE systems (two_tank, cstr, heat_exchanger; 10 seeds, CPU-only, a few minutes)
 python scripts/v3_run.py --config configs/v3/stage_a.yaml --output results/local/stage_a --workers 0
 
-# 2. BSM1 benchmark + event-aligned follow-up (136 states, 10 seeds, PyTorch)
+# 2. BSM1 benchmark + follow-ups (136 states, 10 seeds, PyTorch)
 # `[learned]` installs `timesim` from a pinned GitHub commit (requires git + network).
-# BSM1 simulation caches ~7.5 GB in `results/v3/bsm1_stage_b_cache/`; the event-aligned
-# script retrains 60 LSTMs across 10 seeds (~14-20 min on 8 CPU cores with cache; multi-hour without).
+# BSM1 simulation caches ~7.5 GB in `results/v3/bsm1_stage_b_cache/`; the follow-up scripts
+# retrain across 10 seeds (~14-25 min on 8 CPU cores with cache; multi-hour without).
 pip install -e ".[dev,bsm1,learned]"
 python scripts/v3_run.py --config configs/v3/stage_b.yaml --output results/local/stage_b --workers 0
 python scripts/v3_event_aware_diagnostic.py --output results/local/stage_b_event_aware --workers 0
+python scripts/v3_selective_risk_followup.py --output results/local/stage_b_followup --workers 0
 ```
 
-*Provenance:* Committed BSM1 results (`results/v3/stage_b/`) were generated from [`docs/v3/protocol.md`](docs/v3/protocol.md) (`sha256=3c0005b254f6...`) on commit `692e15a` (`origin/v3-parallel`; identical tree squash-merged to `main` as `194e3ee`, `git_dirty=False`). Committed ODE results (`results/v3/stage_a/`) ran on `2b32516` (`origin/docs/v3-plan`; squash-merged with its outputs as `c862cc7`, `git_dirty=False`). Older `v0`–`v2` files referenced inside `docs/v3/protocol.md` are kept at tag `archive-v0-v2`.
+*Provenance:* Committed BSM1 results (`results/v3/stage_b/`) were generated from [`docs/v3/protocol.md`](docs/v3/protocol.md) (`sha256=3c0005b254f6...`) on commit `692e15a` (`origin/v3-parallel`; identical tree squash-merged to `main` as `194e3ee`, `git_dirty=False`). Committed ODE results (`results/v3/stage_a/`) ran on `2b32516` (`origin/docs/v3-plan`; squash-merged with its outputs as `c862cc7`, `git_dirty=False`). Multi-family & selective-risk follow-up outputs (`results/v3/stage_b_followup/`) ran on `20ef766` (`git_dirty=False`). Older `v0`–`v2` files referenced inside `docs/v3/protocol.md` are kept at tag `archive-v0-v2`.
 
 ## Custom Simulator Interface
 
@@ -110,23 +136,20 @@ class MySimulator:
 
 | Path | Content |
 |---|---|
-| `src/scs/systems/` | `bsm1` (136-state plant via `bsm2-python`), `two_tank`, `cstr`, `heat_exchanger`, and `hopper_safety` |
-| `src/scs/models/` | Simulator interfaces and models (`hold_last`, `linear_narx`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `recurrent_world`, `rssm_v4`, `jepa_world`) |
+| `src/scs/systems/` | `bsm1` (136-state plant via `bsm2-python`), `two_tank`, `cstr`, `heat_exchanger` |
+| `src/scs/models/` | Simulator interfaces and models (`hold_last`, `linear_narx`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `res_mlp_world`, `ensemble_res_mlp`, `recurrent_world`) |
 | `src/scs/validators/` | Refusal signals (`support`, `uncertainty`, `disagreement`, `invariants`, `repair`, `judges`) |
-| `src/scs/judges/` | Modular refusal judges (latent OOD, event-margin, calibration rankers) |
-| `src/scs/experiments/` | Benchmark runners (`v3.py`, `event_aware.py`, `v4.py`, `registry.py`) |
+| `src/scs/experiments/` | Benchmark runners (`v3.py`, `event_aware.py`, `selective_risk.py`, `bsm1_followup.py`, `registry.py`) |
 | `src/scs/reports/` | Figure builders (`v3_plots.py`) |
 | `configs/`, `scripts/` | Experiment configs and CLI entry points |
 | `docs/v3/`, `results/v3/` | Pre-registered BSM1 protocol, figures, and committed ODE/BSM1 results |
-| `tests/` | Unit, physics, split-leakage, parallelism, and conformal-validity tests |
-
-Early continuous-control experiments on `Hopper-v5` (`ensemble_mlp`, `rssm_v4_ensemble`, `jepa_latent`) live under `configs/v4/`, `docs/v4/`, and `results/v4/`.
+| `tests/` | Unit, physics, split-leakage, parallelism, and conformal/selective-risk validity tests |
 
 ## Limitations
 
-- In BSM1, `lstm_world` and `ensemble_lstm` roll out the full 136-state plant from the true initial state (ignoring `measured_history`); only the refusal judges are restricted from full-state invariant/repair signals, and events are evaluated on the 5 effluent outputs.
-- BSM1 evidence rests on one plant, two qualifying models from the same LSTM family, and 2,000 overlapping test windows per seed drawn from 4 independent dry and 8 independent rain 495-minute windows (with ±10% flow/load perturbations).
-- The main BSM1 evaluation (`results/v3/stage_b/`) was pre-registered; the event-aligned and conformal results (`results/v3/stage_b_event_aware/`) are follow-up analyses on the same cached splits.
+- In BSM1, learned models (`lstm_world`, `ensemble_lstm`, `res_mlp_world`, `ensemble_res_mlp`) roll out the full 136-state plant from the true initial state (ignoring `measured_history`); only the refusal judges are restricted from full-state invariant/repair signals, and events are evaluated on the 5 effluent outputs.
+- BSM1 evidence rests on one plant (now spanning two distinct qualifying architecture families: recurrent LSTM and Markovian Residual MLP) and 2,000 overlapping test windows per seed drawn from 4 independent dry and 8 independent rain 495-minute windows (with ±10% flow/load perturbations).
+- The main BSM1 evaluation (`results/v3/stage_b/`) was pre-registered; the event-aligned (`results/v3/stage_b_event_aware/`) and multi-family selective-risk (`results/v3/stage_b_followup/`) analyses are post-freeze follow-ups on the same cached splits. `coverage_adaptive_conformal` uses plug-in unlabeled test coverage to target conditional FAR and is not a distribution-free finite-sample guarantee under arbitrary shift.
 
 ## Citation
 

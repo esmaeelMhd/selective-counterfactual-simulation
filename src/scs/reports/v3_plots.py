@@ -585,3 +585,230 @@ def build_event_aware_figure(
         "ensemble_cond_far_rain_control": ens_fars[-1],
         "lstm_cond_far_rain_control": lstm_fars[-1],
     }
+
+
+def build_followup_figure(
+    ranking_csv: str | Path = "results/v3/stage_b_followup/ranking_results.csv",
+    selective_csv: str | Path = "results/v3/stage_b_followup/selective_risk_results.csv",
+    output_png: str | Path = "docs/v3/figures/stage_b_followup.png",
+) -> dict[str, Any]:
+    """Render 3-panel Option 3 figure: multi-family ranking + shift-aware selective risk control."""
+    rank_df = pd.read_csv(Path(ranking_csv))
+    sel_df = pd.read_csv(Path(selective_csv))
+    ev_df = rank_df[rank_df["badness_target"] == "bad_event"].copy()
+
+    coverages = [0.05, 0.10, 0.25, 0.50, 0.75]
+    x_pos = np.arange(len(coverages), dtype=float)
+    x_labels = ["5%", "10%", "25%", "50%", "75%"]
+
+    plt.rcParams.update(
+        {
+            "font.family": "DejaVu Sans",
+            "font.size": 9.2,
+            "axes.titlesize": 10.1,
+            "axes.labelsize": 9.2,
+            "xtick.labelsize": 8.4,
+            "ytick.labelsize": 8.4,
+            "legend.fontsize": 7.6,
+        }
+    )
+    fig, axes = plt.subplots(1, 3, figsize=(15.8, 4.9), gridspec_kw={"width_ratios": [1.05, 1.12, 1.15]})
+    fig.patch.set_facecolor("white")
+
+    # Panel (a): Multi-family bad_event FAR curves (LSTM vs. Markovian ResMLP)
+    ax_a = axes[0]
+    ax_a.set_facecolor("#FAFAFA")
+    ax_a.axvspan(-0.35, 1.35, color="#EAF2F8", alpha=0.85, zorder=0)
+    ax_a.axvline(1.35, color="#95A5A6", linestyle=":", linewidth=1.0, zorder=1)
+    panel_a_spec = [
+        ("ensemble_lstm", "random_baseline", "Random (LSTM ens.)", "#4D4D4D", "--", "o", 1.5),
+        ("ensemble_res_mlp", "random_baseline", "Random (ResMLP ens.)", "#7F8C8D", ":", "o", 1.5),
+        ("ensemble_res_mlp", "event_margin_only", "Margin only (ResMLP ens.)", "#C0392B", "-.", "^", 1.9),
+        ("ensemble_lstm", "event_margin_only", "Margin only (LSTM ens.)", "#E67E22", "-.", "P", 1.8),
+        ("ensemble_res_mlp", "studentized_event_margin", "Studentized margin (ResMLP)", "#2471A3", "-", "s", 2.3),
+        ("ensemble_lstm", "studentized_event_margin", "Studentized margin (LSTM)", "#145A32", "-", "D", 2.4),
+    ]
+    for model_id, judge_id, label, color, ls, marker, lw in panel_a_spec:
+        sub = ev_df[(ev_df["model_id"] == model_id) & (ev_df["judge_id"] == judge_id)]
+        ys = [float(sub[np.isclose(sub["coverage"], c)]["false_accept_rate"].mean()) for c in coverages]
+        ax_a.plot(x_pos, ys, label=label, color=color, linestyle=ls, marker=marker, linewidth=lw, markersize=4.8, zorder=3)
+
+    res_005 = float(
+        ev_df[
+            (ev_df["model_id"] == "ensemble_res_mlp")
+            & (ev_df["judge_id"] == "studentized_event_margin")
+            & np.isclose(ev_df["coverage"], 0.05)
+        ]["false_accept_rate"].mean()
+    )
+    lstm_005 = float(
+        ev_df[
+            (ev_df["model_id"] == "ensemble_lstm")
+            & (ev_df["judge_id"] == "studentized_event_margin")
+            & np.isclose(ev_df["coverage"], 0.05)
+        ]["false_accept_rate"].mean()
+    )
+    ax_a.set_title("(a) Multi-Family Event Ranking (bad_event)", fontweight="bold", pad=10)
+    ax_a.set_xlabel("Coverage (accepted share)")
+    ax_a.set_ylabel("Event False-Accept Rate (FAR)")
+    ax_a.set_xticks(x_pos)
+    ax_a.set_xticklabels(x_labels)
+    ax_a.set_xlim(-0.35, 4.35)
+    ax_a.set_ylim(-0.02, 0.72)
+    ax_a.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+    ax_a.spines["top"].set_visible(False)
+    ax_a.spines["right"].set_visible(False)
+    ax_a.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.94, edgecolor="#DCE1E5", fontsize=7.0)
+
+    # Panel (b): Calibrator comparison on pooled 'all' test scenarios (alpha = 0.10)
+    ax_b = axes[1]
+    ax_b.set_facecolor("#FAFAFA")
+    methods = [
+        ("rcps_marginal", "Binary\nRCPS"),
+        ("ltt_conditional_fsd", "Binary\nLTT"),
+        ("weighted_ltt_fsd", "Weighted\nLTT"),
+        ("bonferroni_split_conformal", "Bonf.\nConf."),
+        ("weighted_split_conformal", "Weighted\nConf."),
+        ("coverage_adaptive_conformal", "Cov-Adapt.\nConf."),
+    ]
+    bx = np.arange(len(methods), dtype=float)
+    w = 0.36
+    lstm_all_fars, lstm_all_covs = [], []
+    res_all_fars, res_all_covs = [], []
+    for meth, _ in methods:
+        l_sub = sel_df[(sel_df["model_id"] == "ensemble_lstm") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
+        r_sub = sel_df[(sel_df["model_id"] == "ensemble_res_mlp") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
+        lstm_all_fars.append(float(l_sub["conditional_far"].dropna().mean()) if not l_sub["conditional_far"].dropna().empty else 0.0)
+        lstm_all_covs.append(float(l_sub["coverage"].mean()))
+        res_all_fars.append(float(r_sub["conditional_far"].dropna().mean()) if not r_sub["conditional_far"].dropna().empty else 0.0)
+        res_all_covs.append(float(r_sub["coverage"].mean()))
+
+    bars_l = ax_b.bar(bx - w / 2, lstm_all_fars, w, label="ensemble_lstm", color="#1B9E77", zorder=3)
+    bars_r = ax_b.bar(bx + w / 2, res_all_fars, w, label="ensemble_res_mlp", color="#2E86C1", zorder=3)
+    ax_b.axhline(0.10, color="#C0392B", linestyle="--", linewidth=1.3, zorder=4, label="Target cond. FAR (alpha = 0.10)")
+    for bar, cov in zip(bars_l, lstm_all_covs, strict=True):
+        ly = bar.get_height() + 0.008
+        if 0.084 <= ly <= 0.105:
+            ly = 0.108
+        ax_b.text(
+            bar.get_x() + bar.get_width() / 2,
+            ly,
+            f"{cov:.0%}",
+            ha="center",
+            va="bottom",
+            fontsize=6.8,
+            color="#145A32",
+        )
+    for bar, cov in zip(bars_r, res_all_covs, strict=True):
+        ly = bar.get_height() + 0.008
+        if 0.084 <= ly <= 0.105:
+            ly = 0.108
+        ax_b.text(
+            bar.get_x() + bar.get_width() / 2,
+            ly,
+            f"{cov:.0%}",
+            ha="center",
+            va="bottom",
+            fontsize=6.8,
+            color="#1B4F72",
+        )
+    ax_b.set_title("(b) Pooled Conditional FAR & Coverage (all splits)", fontweight="bold", pad=10)
+    ax_b.set_xticks(bx)
+    ax_b.set_xticklabels([lbl for _, lbl in methods])
+    ax_b.set_ylabel("Conditional FAR P(bad | accept)")
+    ax_b.set_ylim(0.0, 0.37)
+    ax_b.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+    ax_b.spines["top"].set_visible(False)
+    ax_b.spines["right"].set_visible(False)
+    ax_b.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.94, edgecolor="#DCE1E5", fontsize=7.0)
+
+    # Panel (c): Per-shift conditional FAR — Bonferroni vs. Coverage-Adaptive Conformal (both families)
+    ax_c = axes[2]
+    ax_c.set_facecolor("#FAFAFA")
+    splits = [
+        ("judge_test_dry_holdout", "Dry\nholdout"),
+        ("judge_test_dry_control", "Dry\ncontrol"),
+        ("judge_test_rain", "Rain\nnominal"),
+        ("judge_test_rain_control", "Rain +\ncontrol"),
+    ]
+    cx = np.arange(len(splits), dtype=float)
+    cw = 0.20
+    offsets = [-1.5 * cw, -0.5 * cw, 0.5 * cw, 1.5 * cw]
+    series_c = [
+        ("ensemble_lstm", "bonferroni_split_conformal", "LSTM Bonf.", "#A3E4D7", "#145A32"),
+        ("ensemble_lstm", "coverage_adaptive_conformal", "LSTM Cov-Adapt.", "#145A32", "#145A32"),
+        ("ensemble_res_mlp", "bonferroni_split_conformal", "ResMLP Bonf.", "#AED6F1", "#1B4F72"),
+        ("ensemble_res_mlp", "coverage_adaptive_conformal", "ResMLP Cov-Adapt.", "#1B4F72", "#1B4F72"),
+    ]
+    summary_c: dict[str, float] = {}
+    for offset, (model_id, meth, label, color, txt_color) in zip(offsets, series_c, strict=True):
+        vals, covs, empty_flags = [], [], []
+        for sp, _ in splits:
+            sub = sel_df[(sel_df["model_id"] == model_id) & (sel_df["split"] == sp) & (sel_df["method_id"] == meth)]
+            valid = sub["conditional_far"].dropna()
+            cov = float(sub["coverage"].mean())
+            if valid.empty:
+                vals.append(0.0)
+                empty_flags.append(True)
+            else:
+                vals.append(float(valid.mean()))
+                empty_flags.append(False)
+            covs.append(cov)
+        if meth == "coverage_adaptive_conformal":
+            summary_c[f"{model_id}_rain_cond_far"] = vals[2]
+            summary_c[f"{model_id}_rain_ctrl_cov"] = covs[3]
+        bars = ax_c.bar(cx + offset, vals, cw, label=label, color=color, edgecolor=txt_color, linewidth=0.6, zorder=3)
+        for bar, cov, is_empty in zip(bars, covs, empty_flags, strict=True):
+            if is_empty:
+                txt = "abs."
+            elif cov < 0.01:
+                txt = "<1%"
+            else:
+                txt = f"{cov:.0%}"
+            ly = bar.get_height() + 0.006
+            if 0.088 <= ly <= 0.105:
+                ly = 0.108
+            ax_c.text(
+                bar.get_x() + bar.get_width() / 2,
+                ly,
+                txt,
+                ha="center",
+                va="bottom",
+                fontsize=6.0,
+                color=txt_color,
+                rotation=0,
+            )
+
+    ax_c.axhline(0.10, color="#C0392B", linestyle="--", linewidth=1.3, zorder=4, label="alpha = 0.10")
+    ax_c.set_title("(c) Per-Shift Conditional FAR (Bonf. vs. Cov-Adapt.)", fontweight="bold", pad=10)
+    ax_c.set_xticks(cx)
+    ax_c.set_xticklabels([lbl for _, lbl in splits])
+    ax_c.set_ylabel("Conditional FAR P(bad | accept)")
+    ax_c.set_ylim(0.0, 0.255)
+    ax_c.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+    ax_c.spines["top"].set_visible(False)
+    ax_c.spines["right"].set_visible(False)
+    ax_c.legend(loc="upper left", ncol=2, frameon=True, facecolor="white", framealpha=0.94, edgecolor="#DCE1E5", fontsize=6.6)
+
+    fig.text(
+        0.5,
+        0.008,
+        "Post-freeze BSM1 follow-up (10 seeds, 2,000 test scenarios/seed; recurrent ensemble_lstm vs. Markovian ensemble_res_mlp; bar labels = test coverage %)",
+        ha="center",
+        va="bottom",
+        fontsize=7.6,
+        color="#566573",
+    )
+    fig.tight_layout(rect=(0.0, 0.04, 1.0, 0.99))
+
+    out_png = Path(output_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=300)
+    plt.close(fig)
+    return {
+        "output_png": str(out_png),
+        "ensemble_lstm_studentized_far_005": lstm_005,
+        "ensemble_res_mlp_studentized_far_005": res_005,
+        "ensemble_lstm_cov_adapt_all_far": lstm_all_fars[-1],
+        "ensemble_res_mlp_cov_adapt_all_far": res_all_fars[-1],
+        **summary_c,
+    }
