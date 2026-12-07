@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from scs.reports.v3_plots import build_event_aware_figure, build_stage_b_hero_figure
+from scs.reports.v3_plots import build_event_aware_figure, build_followup_figure, build_stage_b_hero_figure
 
 
 def main() -> None:
@@ -20,6 +20,13 @@ def main() -> None:
         "--event-aware-output",
         default=None,
         help="Output PNG for the event-aware figure (defaults to sibling 'stage_b_event_aware.png' of --output).",
+    )
+    parser.add_argument("--followup-ranking", default="results/v3/stage_b_followup/ranking_results.csv")
+    parser.add_argument("--followup-selective", default="results/v3/stage_b_followup/selective_risk_results.csv")
+    parser.add_argument(
+        "--followup-output",
+        default=None,
+        help="Output PNG for the Option 3 follow-up figure (defaults to sibling 'stage_b_followup.png' of --output).",
     )
     args = parser.parse_args()
 
@@ -44,6 +51,23 @@ def main() -> None:
             output_png=event_aware_output,
         )
         print(f"wrote {diag['output_png']} (ensemble conformal FAR@5%={diag['ensemble_conformal_far_005']:.4f})")
+
+    if Path(args.followup_ranking).is_file() and Path(args.followup_selective).is_file():
+        followup_output = (
+            args.followup_output
+            if args.followup_output is not None
+            else str(Path(args.output).with_name("stage_b_followup.png"))
+        )
+        fu = build_followup_figure(
+            ranking_csv=args.followup_ranking,
+            selective_csv=args.followup_selective,
+            output_png=followup_output,
+        )
+        print(
+            f"wrote {fu['output_png']} "
+            f"(LSTM cov-adapt FAR={fu['ensemble_lstm_cov_adapt_all_far']:.4f}, "
+            f"ResMLP cov-adapt FAR={fu['ensemble_res_mlp_cov_adapt_all_far']:.4f})"
+        )
 
 
 if __name__ == "__main__":
