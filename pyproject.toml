@@ -24,6 +24,9 @@ dev = [
 bsm1 = [
   "bsm2-python",
 ]
+battery = [
+  "pybamm",
+]
 learned = [
   "torch",
   "timesim @ git+https://github.com/esmaeelMhd/time-series-simulator.git@18dba19139aec334fc587d2aee1f308aad313772",
@@ -31,6 +34,9 @@ learned = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"scs.systems" = ["data/*.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

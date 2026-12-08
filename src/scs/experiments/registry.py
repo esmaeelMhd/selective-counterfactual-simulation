@@ -94,7 +94,11 @@ def make_model_for_config(model_id: str, seed: int, config: dict[str, Any], syst
     if model_id == "hold_last":
         return HoldLastModel()
     if model_id == "linear_narx":
-        return LinearNARXModel(random_state=seed)
+        return LinearNARXModel(
+            random_state=seed,
+            use_history=bool(runtime.get("use_history", False)),
+            lag_steps=int(runtime.get("lag_steps", 1)),
+        )
     if model_id == "mlp_state_space":
         return MLPStateSpaceModel(
             random_state=seed,
@@ -121,6 +125,7 @@ def make_model_for_config(model_id: str, seed: int, config: dict[str, Any], syst
             hidden_dim=int(runtime.get("lstm_hidden", 64)),
             num_layers=int(runtime.get("lstm_layers", 2)),
             epochs=int(runtime.get("lstm_epochs", 30)),
+            use_history=bool(runtime.get("use_history", False)),
             **budget,
         )
     if model_id == "ensemble_lstm":
@@ -132,6 +137,7 @@ def make_model_for_config(model_id: str, seed: int, config: dict[str, Any], syst
             hidden_dim=int(runtime.get("lstm_hidden", 64)),
             num_layers=int(runtime.get("lstm_layers", 2)),
             epochs=int(runtime.get("lstm_epochs", 30)),
+            use_history=bool(runtime.get("use_history", False)),
             **budget,
         )
     if model_id == "recurrent_world":
@@ -153,6 +159,8 @@ def make_model_for_config(model_id: str, seed: int, config: dict[str, Any], syst
             num_blocks=int(runtime.get("res_mlp_blocks", 2)),
             epochs=int(runtime.get("res_mlp_epochs", runtime.get("lstm_epochs", 120))),
             state_noise_std=float(runtime.get("res_mlp_state_noise_std", 0.05)),
+            use_history=bool(runtime.get("use_history", False)),
+            lag_steps=int(runtime.get("lag_steps", 1)),
             **budget,
         )
     if model_id == "ensemble_res_mlp":
@@ -165,6 +173,8 @@ def make_model_for_config(model_id: str, seed: int, config: dict[str, Any], syst
             num_blocks=int(runtime.get("res_mlp_blocks", 2)),
             epochs=int(runtime.get("res_mlp_epochs", runtime.get("lstm_epochs", 120))),
             state_noise_std=float(runtime.get("res_mlp_state_noise_std", 0.05)),
+            use_history=bool(runtime.get("use_history", False)),
+            lag_steps=int(runtime.get("lag_steps", 1)),
             **budget,
         )
     raise ValueError(f"unknown model_id: {model_id}")

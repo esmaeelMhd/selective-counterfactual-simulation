@@ -9,7 +9,12 @@ import pandas as pd
 import pytest
 
 from scripts.v3_build_stage_b_figure import main as build_figures_main
-from scs.reports.v3_plots import build_event_aware_figure, build_followup_figure, build_stage_b_hero_figure
+from scs.reports.v3_plots import (
+    build_event_aware_figure,
+    build_followup_figure,
+    build_multidomain_figure,
+    build_stage_b_hero_figure,
+)
 
 
 def test_build_stage_b_hero_figure_writes_png_and_verified_manifest(tmp_path: Path) -> None:
@@ -71,6 +76,7 @@ def test_cli_redirected_output_does_not_clobber_default_event_aware_png(
     assert out_manifest.is_file()
     assert (tmp_path / "stage_b_event_aware.png").is_file()
     assert (tmp_path / "stage_b_followup.png").is_file()
+    assert (tmp_path / "multidomain_summary.png").is_file()
     assert default_ea.stat().st_mtime_ns == mtime_before
 
 
@@ -83,6 +89,15 @@ def test_build_followup_figure_writes_png_and_matches_csv(tmp_path: Path) -> Non
     assert summary["ensemble_lstm_cov_adapt_all_far"] < 0.10
     assert summary["ensemble_res_mlp_cov_adapt_all_far"] < 0.10
     assert summary["ensemble_lstm_rain_ctrl_cov"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_build_multidomain_figure_writes_png_and_matches_csv(tmp_path: Path) -> None:
+    png_path = tmp_path / "multidomain_summary.png"
+    summary = build_multidomain_figure(output_png=png_path)
+    assert png_path.is_file() and png_path.stat().st_size > 20_000
+    assert set(summary["domains"]) == {"bsm1", "uva_padova", "pybamm_battery"}
+    for dom_metrics in summary["domains"].values():
+        assert dom_metrics["lstm_studentized_far_005"] < dom_metrics["lstm_random_far_005"] - 0.10
 
 
 def test_stage_b_and_event_aware_annotations_follow_csv_data(tmp_path: Path) -> None:

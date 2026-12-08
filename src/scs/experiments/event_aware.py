@@ -94,10 +94,19 @@ def bad_event_from_peaks(
     pred_peaks: np.ndarray,
     limits: np.ndarray,
     finite_mask: np.ndarray | None = None,
+    directions: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Per-scenario mismatch on any of the 5 effluent compliance bits; non-finite rollouts are bad."""
-    true_flags = np.asarray(true_peaks, dtype=float) > limits[None, :]
-    pred_flags = np.asarray(pred_peaks, dtype=float) > limits[None, :]
+    """Per-scenario mismatch on any safety channel; ``directions`` = +1 (max > L) or -1 (min < L)."""
+    t_vals = np.asarray(true_peaks, dtype=float)
+    p_vals = np.asarray(pred_peaks, dtype=float)
+    lim = np.asarray(limits, dtype=float)
+    if directions is None:
+        true_flags = t_vals > lim[None, :]
+        pred_flags = p_vals > lim[None, :]
+    else:
+        dirs = np.asarray(directions, dtype=float)
+        true_flags = dirs[None, :] * (t_vals - lim[None, :]) > 0.0
+        pred_flags = dirs[None, :] * (p_vals - lim[None, :]) > 0.0
     mismatch = np.any(true_flags != pred_flags, axis=-1)
     if finite_mask is not None:
         mismatch = mismatch | (~np.asarray(finite_mask, dtype=bool))
@@ -137,6 +146,8 @@ def compute_event_aware_scores(
     cal_member_peaks: np.ndarray | None = None,
     test_member_peaks: np.ndarray | None = None,
     alpha: float = 0.10,
+    directions: np.ndarray | None = None,
+    channel_scales: np.ndarray | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """Fit calibration scales/quantiles on calibration peaks only and score test scenarios."""
     cal_ok = np.asarray(cal_finite, dtype=bool)
@@ -155,10 +166,19 @@ def compute_event_aware_scores(
     if cal_member_peaks is not None and test_member_peaks is not None:
         cal_spread = np.std(cal_member_peaks, axis=0)
         test_spread = np.std(test_member_peaks, axis=0)
-        eff_unc = np.max(test_spread / limits[None, :], axis=-1)
+        scale_denom = (
+            np.maximum(np.asarray(channel_scales, dtype=float), 1e-6)
+            if channel_scales is not None
+            else np.maximum(np.abs(limits), 1e-6)
+        )
+        eff_unc = np.max(test_spread / scale_denom[None, :], axis=-1)
         scores["effluent_uncertainty_only"] = _sanitize_risk_scores(np.where(test_ok, eff_unc, np.inf))
 
-        votes = (test_member_peaks > limits[None, None, :]).mean(axis=0)
+        if directions is None:
+            votes = (test_member_peaks > limits[None, None, :]).mean(axis=0)
+        else:
+            dirs = np.asarray(directions, dtype=float)
+            votes = (dirs[None, None, :] * (test_member_peaks - limits[None, None, :]) > 0.0).mean(axis=0)
         vote_ent = np.max(binary_entropy(votes), axis=-1)
         scores["event_vote_entropy"] = _sanitize_risk_scores(np.where(test_ok, vote_ent, np.inf))
 
