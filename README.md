@@ -81,6 +81,26 @@ To test whether these findings hold outside the LSTM family and whether shift-aw
 
 Unstudentized single models (`lstm_world`, `res_mlp_world`) still fail under `coverage_adaptive_conformal` (`res_mlp_world`: `0.258` overall, `0.352` under rain + control) because coverage does not shrink under shift without epistemic spread.
 
+## Multi-Domain Partially-Observed Suite (UVa/Padova T1D & PyBaMM Battery)
+
+To test whether these conclusions generalize beyond one wastewater plant and beyond full-state rollouts / overlapping windows, we extended the benchmark (`scripts/v3_multidomain_run.py`, 10 seeds, 1,200 independent non-overlapping test episodes/seed per domain, history-conditioned models) to two additional physical domains with genuine partial observability and mixed upper/lower operational safety limits:
+
+1. **UVa/Padova 2008 Type 1 Diabetes (`uva_padova`, `results/v3/uva_padova/`)**: 13-state physiological ODE with **1D CGM glucose observed** (12 hidden compartments) + 60-min observed history and known pump settings, disjoint held-out virtual patients (`12` train vs. `12` unseen patients), counterfactual under-/over-bolusing and heavy-meal shifts, and ADA clinical limits (`min BG < 70` hypo, `max BG > 180 mg/dL` hyper).
+2. **PyBaMM Li-Ion SPMe Battery (`pybamm_battery`, `results/v3/pybamm_battery/`)**: coupled PDE + lumped-thermal Chen2020 NMC811/Graphite cell with **3D `[V, T, eta_sep]` observed** (hidden radial/electrolyte lithium diffusion, hidden initial SOC, and unobserved contact-resistance aging) + 5-min pre-pulse history, counterfactual multistage fast-charge and cold-ambient/aged-cell shifts, and electrochemical limits (`max V > 4.20 V`, `max T > 313.15 K`, `min eta_sep < 0.0 V` lithium plating).
+
+![Cross-domain benchmark across BSM1, UVa/Padova T1D, and PyBaMM SPMe](docs/v3/figures/multidomain_summary.png)
+
+| Domain | Eligibility (`id_rmse`: `linear_narx` → `ens_lstm` / `ens_res_mlp`) | Ranking FAR @ 5% (`ens_lstm`: `rand` → `support` / `unc` / `stud_margin`) | Pooled Cond. FAR @ `alpha=0.10` (`ens_lstm`: `RCPS` / `LTT` / `Bonf` / `Weighted` / `Cov-Adapt`) |
+|---|---|---|---|
+| **BSM1 Wastewater** (full 136D) | `0.2308` → **`0.1024`** / **`0.1217`** | `0.262` → `0.471` / `0.066` / **`0.001`** | `0.255` / `0.255` / `0.071` / `0.063` / **`0.039`** (`19%`) |
+| **UVa/Padova T1D** (1D CGM + 60m hist) | `0.5426` → **`0.2622`** / **`0.3103`** | `0.305` → `0.313` / `0.178` / **`0.118`** | `0.277` / `0.236` / `0.133` / `0.120` / **`abs.`** (`0/10` viol) |
+| **PyBaMM SPMe** (3D PDE + 5m hist) | `0.2969` → **`0.1752`** / **`0.1855`** | `0.183` → `0.133` / `0.157` / **`0.013`** | `0.096` / `0.059` / `0.030` / **`0.010`** (`9%`) / `0.044` (`1.5%`) |
+
+Key cross-domain findings (10 seeds, both architecture families eligible on all 3 domains):
+- **Event-aligned studentized margin wins on all 3 domains**, cutting 5% FAR by `61%–100%` on `ensemble_lstm` and `57%–94%` on `ensemble_res_mlp`, whereas `support_only` backfires on both BSM1 and UVa/Padova and global `uncertainty_only` trails across all three.
+- **Binary PAC (`RCPS`, `LTT`) breaks under shift on all 3 domains**, reaching `0.255–0.320` on BSM1, `0.344–0.460` under UVa/Padova dosing/combined shift, and `0.273–0.274` on PyBaMM `fast_charge` (`ensemble_res_mlp`).
+- **Two complementary failure modes of shift-aware conformal:** When shift is first-moment observable (`domain_auc > 0.98`: BSM1 `rain_control`, UVa/Padova `patient_meal_shift`, PyBaMM `fast_charge` / `cold_aged`), `weighted_split_conformal` detects support collapse and achieves `0/10` violations (`0.000` FAR on PyBaMM `fast_charge` ResMLP and UVa/Padova `patient_meal_shift` LSTM). When shift is symmetric in first moments (UVa/Padova `dosing_shift`: `0.25–0.5x` and `1.6–2.2x` around nominal, `domain_auc = 0.549`), linear density ratios miss the shift (`0.259–0.282` FAR) and Bonferroni conformal hits `0.249–0.274` conditional FAR (despite marginal risk `0.044 / 0.026 <= 0.10`), while `coverage_adaptive_conformal` safely abstains (`0/10` violations).
+
 ## Setup & Reproduction
 
 ### Quick Check (~1–2 min, leaves tracked files untouched)
@@ -98,7 +118,7 @@ python scripts/v3_build_stage_b_figure.py \
 shasum -a 256 docs/v3/protocol.md   # expected prefix: 3c0005b254f6
 ```
 
-`results/local/` is gitignored; `v3_build_stage_b_figure.py` also writes `stage_b_event_aware.png` and `stage_b_followup.png` next to `--output`.
+`results/local/` is gitignored; `v3_build_stage_b_figure.py` also writes `stage_b_event_aware.png`, `stage_b_followup.png`, and `multidomain_summary.png` next to `--output`.
 
 ### Full Runs
 
@@ -116,9 +136,13 @@ pip install -e ".[dev,bsm1,learned]"
 python scripts/v3_run.py --config configs/v3/stage_b.yaml --output results/local/stage_b --workers 0
 python scripts/v3_event_aware_diagnostic.py --output results/local/stage_b_event_aware --workers 0
 python scripts/v3_selective_risk_followup.py --output results/local/stage_b_followup --workers 0
+
+# 3. Multi-domain partially-observed suite: UVa/Padova T1D & PyBaMM Li-ion SPMe (10 seeds)
+pip install -e ".[dev,learned,battery]"
+python scripts/v3_multidomain_run.py --systems uva_padova pybamm_battery --seeds 0 1 2 3 4 5 6 7 8 9 --workers 0
 ```
 
-*Provenance:* Committed BSM1 results (`results/v3/stage_b/`) were generated from [`docs/v3/protocol.md`](docs/v3/protocol.md) (`sha256=3c0005b254f6...`) on commit `692e15a` (`origin/v3-parallel`; identical tree squash-merged to `main` as `194e3ee`, `git_dirty=False`). Committed ODE results (`results/v3/stage_a/`) ran on `2b32516` (`origin/docs/v3-plan`; squash-merged with its outputs as `c862cc7`, `git_dirty=False`). Multi-family & selective-risk follow-up outputs (`results/v3/stage_b_followup/`) ran on `20ef766` (`git_dirty=False`). Older `v0`–`v2` files referenced inside `docs/v3/protocol.md` are kept at tag `archive-v0-v2`.
+*Provenance:* Committed BSM1 results (`results/v3/stage_b/`) were generated from [`docs/v3/protocol.md`](docs/v3/protocol.md) (`sha256=3c0005b254f6...`) on commit `692e15a` (`origin/v3-parallel`; identical tree squash-merged to `main` as `194e3ee`, `git_dirty=False`). Committed ODE results (`results/v3/stage_a/`) ran on `2b32516` (`origin/docs/v3-plan`; squash-merged with its outputs as `c862cc7`, `git_dirty=False`). BSM1 follow-up outputs (`results/v3/stage_b_followup/`) ran on `20ef766` (`git_dirty=False`), and multi-domain outputs (`results/v3/uva_padova/`, `results/v3/pybamm_battery/`) ran on `80ea7e5` (`git_dirty=False`). Older `v0`–`v2` files referenced inside `docs/v3/protocol.md` are kept at tag `archive-v0-v2`.
 
 ## Custom Simulator Interface
 
@@ -136,10 +160,10 @@ class MySimulator:
 
 | Path | Content |
 |---|---|
-| `src/scs/systems/` | `bsm1` (136-state plant via `bsm2-python`), `two_tank`, `cstr`, `heat_exchanger` |
-| `src/scs/models/` | Simulator interfaces and models (`hold_last`, `linear_narx`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `res_mlp_world`, `ensemble_res_mlp`, `recurrent_world`) |
+| `src/scs/systems/` | `bsm1` (136-state plant via `bsm2-python`), `uva_padova` (13-state T1D ODE, 1D CGM), `pybamm_battery` (SPMe Li-ion PDE, 3D `[V,T,eta]`), `two_tank`, `cstr`, `heat_exchanger` |
+| `src/scs/models/` | Simulator interfaces and models (with optional history conditioning for partial observability: `hold_last`, `linear_narx`, `mlp_state_space`, `ensemble_mlp`, `gradient_boosted_narx`, `lstm_world`, `ensemble_lstm`, `res_mlp_world`, `ensemble_res_mlp`, `recurrent_world`) |
 | `src/scs/validators/` | Refusal signals (`support`, `uncertainty`, `disagreement`, `invariants`, `repair`, `judges`) |
-| `src/scs/experiments/` | Benchmark runners (`v3.py`, `event_aware.py`, `selective_risk.py`, `bsm1_followup.py`, `registry.py`) |
+| `src/scs/experiments/` | Benchmark runners (`v3.py`, `event_aware.py`, `selective_risk.py`, `bsm1_followup.py`, `multidomain.py`, `registry.py`) |
 | `src/scs/reports/` | Figure builders (`v3_plots.py`) |
 | `configs/`, `scripts/` | Experiment configs and CLI entry points |
 | `docs/v3/`, `results/v3/` | Pre-registered BSM1 protocol, figures, and committed ODE/BSM1 results |
@@ -147,9 +171,8 @@ class MySimulator:
 
 ## Limitations
 
-- In BSM1, learned models (`lstm_world`, `ensemble_lstm`, `res_mlp_world`, `ensemble_res_mlp`) roll out the full 136-state plant from the true initial state (ignoring `measured_history`); only the refusal judges are restricted from full-state invariant/repair signals, and events are evaluated on the 5 effluent outputs.
-- BSM1 evidence rests on one plant (now spanning two distinct qualifying architecture families: recurrent LSTM and Markovian Residual MLP) and 2,000 overlapping test windows per seed drawn from 4 independent dry and 8 independent rain 495-minute windows (with ±10% flow/load perturbations).
-- The main BSM1 evaluation (`results/v3/stage_b/`) was pre-registered; the event-aligned (`results/v3/stage_b_event_aware/`) and multi-family selective-risk (`results/v3/stage_b_followup/`) analyses are post-freeze follow-ups on the same cached splits. `coverage_adaptive_conformal` uses plug-in unlabeled test coverage to target conditional FAR and is not a distribution-free finite-sample guarantee under arbitrary shift.
+- In BSM1, learned models roll out the full 136-state plant from the true initial state over 2,000 overlapping test windows per seed drawn from 4 dry and 8 rain 495-minute windows; only the refusal judges omit full-state invariant/repair signals. The `uva_padova` and `pybamm_battery` domains remove both limitations (genuine 1D/3D partial observability with history conditioning and 1,200 independent non-overlapping episodes per seed), though all three domains are physics simulators rather than real plant hardware.
+- Only the Stage B BSM1 evaluation (`results/v3/stage_b/`) was pre-registered; the event-aligned (`results/v3/stage_b_event_aware/`), BSM1 follow-up (`results/v3/stage_b_followup/`), and multi-domain (`results/v3/uva_padova/`, `results/v3/pybamm_battery/`) benchmarks are post-freeze extensions. `coverage_adaptive_conformal` uses plug-in unlabeled test coverage to target conditional FAR and is not a distribution-free finite-sample guarantee under arbitrary shift; linear density-ratio weighting misses symmetric first-moment shifts such as UVa/Padova `dosing_shift`.
 
 ## Citation
 

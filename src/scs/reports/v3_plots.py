@@ -812,3 +812,190 @@ def build_followup_figure(
         "ensemble_res_mlp_cov_adapt_all_far": res_all_fars[-1],
         **summary_c,
     }
+
+
+def build_multidomain_figure(
+    bsm1_ranking_csv: str | Path = "results/v3/stage_b_followup/ranking_results.csv",
+    bsm1_selective_csv: str | Path = "results/v3/stage_b_followup/selective_risk_results.csv",
+    uva_ranking_csv: str | Path = "results/v3/uva_padova/ranking_results.csv",
+    uva_selective_csv: str | Path = "results/v3/uva_padova/selective_risk_results.csv",
+    pybamm_ranking_csv: str | Path = "results/v3/pybamm_battery/ranking_results.csv",
+    pybamm_selective_csv: str | Path = "results/v3/pybamm_battery/selective_risk_results.csv",
+    output_png: str | Path = "docs/v3/figures/multidomain_summary.png",
+) -> dict[str, Any]:
+    """Render 2x3 cross-domain summary figure across BSM1, UVa/Padova T1D, and PyBaMM SPMe."""
+    domain_specs = [
+        (
+            "bsm1",
+            "BSM1 Wastewater\n(136-state ODE; 5 effluent limits)",
+            pd.read_csv(Path(bsm1_ranking_csv)),
+            pd.read_csv(Path(bsm1_selective_csv)),
+            "judge_test_rain_control",
+        ),
+        (
+            "uva_padova",
+            "UVa/Padova Type 1 Diabetes\n(1D CGM / 13 ODE states; hypo/hyper)",
+            pd.read_csv(Path(uva_ranking_csv)),
+            pd.read_csv(Path(uva_selective_csv)),
+            "judge_test_dosing_shift",
+        ),
+        (
+            "pybamm_battery",
+            "PyBaMM Li-Ion SPMe Battery\n(3D [V, T, eta] PDE; V/T/plating)",
+            pd.read_csv(Path(pybamm_ranking_csv)),
+            pd.read_csv(Path(pybamm_selective_csv)),
+            "judge_test_fast_charge",
+        ),
+    ]
+
+    plt.rcParams.update(
+        {
+            "font.family": "DejaVu Sans",
+            "font.size": 9.0,
+            "axes.titlesize": 9.9,
+            "axes.labelsize": 9.0,
+            "xtick.labelsize": 8.2,
+            "ytick.labelsize": 8.2,
+            "legend.fontsize": 7.6,
+        }
+    )
+    fig, axes = plt.subplots(2, 3, figsize=(16.0, 8.3))
+    fig.patch.set_facecolor("white")
+
+    rank_series = [
+        ("ensemble_lstm", "random_baseline", "Random (LSTM ens.)", "#4D4D4D", "--", "o", 1.5),
+        ("ensemble_lstm", "support_only", "Input support (LSTM)", "#C0392B", ":", "^", 1.8),
+        ("ensemble_lstm", "uncertainty_only", "Global unc. (LSTM)", "#D95F02", "-.", "s", 1.8),
+        ("ensemble_res_mlp", "studentized_event_margin", "Stud. event margin (ResMLP)", "#2471A3", "--", "s", 2.1),
+        ("ensemble_lstm", "studentized_event_margin", "Stud. event margin (LSTM)", "#145A32", "-", "D", 2.4),
+    ]
+    methods = [
+        ("rcps_marginal", "Binary\nRCPS"),
+        ("ltt_conditional_fsd", "Binary\nLTT"),
+        ("bonferroni_split_conformal", "Bonf.\nConf."),
+        ("weighted_split_conformal", "Weighted\nConf."),
+        ("coverage_adaptive_conformal", "Cov-Adapt.\nConf."),
+    ]
+
+    panel_letters = [("a", "d"), ("b", "e"), ("c", "f")]
+    metrics: dict[str, Any] = {}
+
+    for col, ((dom_id, dom_title, rank_df, sel_df, _), (top_let, bot_let)) in enumerate(
+        zip(domain_specs, panel_letters, strict=True)
+    ):
+        # Row 0: Risk-coverage ranking curves on bad_event
+        ax_top = axes[0, col]
+        ax_top.set_facecolor("#FAFAFA")
+        ax_top.axvspan(2.0, 12.0, color="#EAF2F8", alpha=0.85, zorder=0)
+        ax_top.axvline(12.0, color="#95A5A6", linestyle=":", linewidth=1.0, zorder=1)
+        ev = rank_df[rank_df["badness_target"] == "bad_event"]
+        covs = sorted(c for c in ev["coverage"].unique() if c <= 0.801)
+        xs = np.array(covs, dtype=float) * 100.0
+        for model_id, judge_id, label, color, ls, marker, lw in rank_series:
+            sub = ev[(ev["model_id"] == model_id) & (ev["judge_id"] == judge_id)]
+            ys = [float(sub[np.isclose(sub["coverage"], c)]["false_accept_rate"].mean()) for c in covs]
+            ax_top.plot(xs, ys, label=label, color=color, linestyle=ls, marker=marker, linewidth=lw, markersize=4.6, zorder=3)
+
+        lstm_005 = float(
+            ev[(ev["model_id"] == "ensemble_lstm") & (ev["judge_id"] == "studentized_event_margin") & np.isclose(ev["coverage"], 0.05)]["false_accept_rate"].mean()
+        )
+        res_005 = float(
+            ev[(ev["model_id"] == "ensemble_res_mlp") & (ev["judge_id"] == "studentized_event_margin") & np.isclose(ev["coverage"], 0.05)]["false_accept_rate"].mean()
+        )
+        rand_005 = float(
+            ev[(ev["model_id"] == "ensemble_lstm") & (ev["judge_id"] == "random_baseline") & np.isclose(ev["coverage"], 0.05)]["false_accept_rate"].mean()
+        )
+        ax_top.set_title(f"({top_let}) {dom_title}", fontweight="bold", pad=8)
+        ax_top.set_xlabel("Coverage (% accepted)")
+        if col == 0:
+            ax_top.set_ylabel("Event False-Accept Rate (FAR)")
+        ax_top.set_xlim(1.0, 83.0)
+        ax_top.set_xticks([5, 10, 25, 50, 75])
+        ax_top.set_xticklabels(["5%", "10%", "25%", "50%", "75%"])
+        ax_top.set_ylim(-0.02, 0.54)
+        ax_top.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+        ax_top.spines["top"].set_visible(False)
+        ax_top.spines["right"].set_visible(False)
+
+        # Row 1: Pooled selective risk control across all 4 test splits (alpha = 0.10)
+        ax_bot = axes[1, col]
+        ax_bot.set_facecolor("#FAFAFA")
+        bx = np.arange(len(methods), dtype=float)
+        w = 0.36
+        l_fars, l_covs, l_empty = [], [], []
+        r_fars, r_covs, r_empty = [], [], []
+        for meth, _ in methods:
+            ls_sub = sel_df[(sel_df["model_id"] == "ensemble_lstm") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
+            rs_sub = sel_df[(sel_df["model_id"] == "ensemble_res_mlp") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
+            lv = ls_sub["conditional_far"].dropna()
+            rv = rs_sub["conditional_far"].dropna()
+            l_empty.append(lv.empty)
+            r_empty.append(rv.empty)
+            l_fars.append(0.0 if lv.empty else float(lv.mean()))
+            r_fars.append(0.0 if rv.empty else float(rv.mean()))
+            l_covs.append(float(ls_sub["coverage"].mean()))
+            r_covs.append(float(rs_sub["coverage"].mean()))
+
+        bars_l = ax_bot.bar(bx - w / 2, l_fars, w, label="ensemble_lstm", color="#1B9E77", zorder=3)
+        bars_r = ax_bot.bar(bx + w / 2, r_fars, w, label="ensemble_res_mlp", color="#2E86C1", zorder=3)
+        ax_bot.axhline(0.10, color="#C0392B", linestyle="--", linewidth=1.3, zorder=4, label="Target cond. FAR (alpha = 0.10)")
+
+        for bars, cov_arr, empty_arr, tcol in (
+            (bars_l, l_covs, l_empty, "#145A32"),
+            (bars_r, r_covs, r_empty, "#1B4F72"),
+        ):
+            for bar, cov, is_emp in zip(bars, cov_arr, empty_arr, strict=True):
+                txt = "abs." if is_emp else ("<1%" if cov < 0.01 else f"{cov:.0%}")
+                ly = bar.get_height() + 0.008
+                if 0.086 <= ly <= 0.106:
+                    ly = 0.109
+                ax_bot.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    ly,
+                    txt,
+                    ha="center",
+                    va="bottom",
+                    fontsize=6.8,
+                    color=tcol,
+                )
+
+        ax_bot.set_title(f"({bot_let}) Selective Risk Control — {dom_id} (pooled test splits)", fontweight="bold", pad=8)
+        ax_bot.set_xticks(bx)
+        ax_bot.set_xticklabels([lbl for _, lbl in methods])
+        if col == 0:
+            ax_bot.set_ylabel("Conditional FAR P(bad | accept)")
+        ax_bot.set_ylim(0.0, 0.38)
+        ax_bot.grid(axis="y", color="#DCE1E5", linewidth=0.7, zorder=0)
+        ax_bot.spines["top"].set_visible(False)
+        ax_bot.spines["right"].set_visible(False)
+
+        metrics[dom_id] = {
+            "lstm_random_far_005": rand_005,
+            "lstm_studentized_far_005": lstm_005,
+            "res_mlp_studentized_far_005": res_005,
+            "lstm_rcps_all_far": l_fars[0],
+            "lstm_bonf_all_far": l_fars[2],
+            "lstm_weighted_all_far": l_fars[3],
+            "lstm_cov_adapt_all_cov": l_covs[4],
+        }
+
+    top_h, top_l = axes[0, 0].get_legend_handles_labels()
+    fig.legend(top_h, top_l, loc="upper center", bbox_to_anchor=(0.5, 0.995), ncol=5, frameon=False, columnspacing=1.2)
+    bot_h, bot_l = axes[1, 0].get_legend_handles_labels()
+    fig.legend(bot_h, bot_l, loc="lower center", bbox_to_anchor=(0.5, 0.032), ncol=3, frameon=False, columnspacing=1.8)
+    fig.text(
+        0.5,
+        0.007,
+        "10-seed cross-domain benchmark (4,400 test rollouts/seed across 3 physical domains; recurrent ensemble_lstm vs. Markovian ensemble_res_mlp; bar labels = test coverage %, abs. = safe abstention)",
+        ha="center",
+        va="bottom",
+        fontsize=7.6,
+        color="#566573",
+    )
+    fig.tight_layout(rect=(0.0, 0.068, 1.0, 0.955))
+
+    out_png = Path(output_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=300)
+    plt.close(fig)
+    return {"output_png": str(out_png), "domains": metrics}

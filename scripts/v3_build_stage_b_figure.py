@@ -5,7 +5,12 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from scs.reports.v3_plots import build_event_aware_figure, build_followup_figure, build_stage_b_hero_figure
+from scs.reports.v3_plots import (
+    build_event_aware_figure,
+    build_followup_figure,
+    build_multidomain_figure,
+    build_stage_b_hero_figure,
+)
 
 
 def main() -> None:
@@ -27,6 +32,15 @@ def main() -> None:
         "--followup-output",
         default=None,
         help="Output PNG for the Option 3 follow-up figure (defaults to sibling 'stage_b_followup.png' of --output).",
+    )
+    parser.add_argument("--uva-ranking", default="results/v3/uva_padova/ranking_results.csv")
+    parser.add_argument("--uva-selective", default="results/v3/uva_padova/selective_risk_results.csv")
+    parser.add_argument("--pybamm-ranking", default="results/v3/pybamm_battery/ranking_results.csv")
+    parser.add_argument("--pybamm-selective", default="results/v3/pybamm_battery/selective_risk_results.csv")
+    parser.add_argument(
+        "--multidomain-output",
+        default=None,
+        help="Output PNG for the 3-domain comparison figure (defaults to sibling 'multidomain_summary.png' of --output).",
     )
     args = parser.parse_args()
 
@@ -68,6 +82,33 @@ def main() -> None:
             f"(LSTM cov-adapt FAR={fu['ensemble_lstm_cov_adapt_all_far']:.4f}, "
             f"ResMLP cov-adapt FAR={fu['ensemble_res_mlp_cov_adapt_all_far']:.4f})"
         )
+
+    if all(
+        Path(p).is_file()
+        for p in (
+            args.followup_ranking,
+            args.followup_selective,
+            args.uva_ranking,
+            args.uva_selective,
+            args.pybamm_ranking,
+            args.pybamm_selective,
+        )
+    ):
+        md_output = (
+            args.multidomain_output
+            if args.multidomain_output is not None
+            else str(Path(args.output).with_name("multidomain_summary.png"))
+        )
+        md = build_multidomain_figure(
+            bsm1_ranking_csv=args.followup_ranking,
+            bsm1_selective_csv=args.followup_selective,
+            uva_ranking_csv=args.uva_ranking,
+            uva_selective_csv=args.uva_selective,
+            pybamm_ranking_csv=args.pybamm_ranking,
+            pybamm_selective_csv=args.pybamm_selective,
+            output_png=md_output,
+        )
+        print(f"wrote {md['output_png']} (3 domains: {', '.join(sorted(md['domains']))})")
 
 
 if __name__ == "__main__":
