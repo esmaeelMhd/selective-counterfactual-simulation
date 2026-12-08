@@ -19,6 +19,7 @@ import numpy as np
 
 from scs.models.base import (
     EarlyStopping,
+    build_lag_windows,
     subset_batch,
     time_blocked_split,
     validate_history,
@@ -93,9 +94,11 @@ class ResMLPWorldModel:
         check_every: int = 5,
         patience: int = 3,
         projection_factory=None,
+        use_history: bool = False,
+        lag_steps: int = 1,
     ) -> None:
-        if epochs < 1 or batch_size < 1 or check_every < 1 or hidden_dim < 1 or num_blocks < 1:
-            raise ValueError("epochs, batch_size, check_every, hidden_dim, and num_blocks must be positive")
+        if epochs < 1 or batch_size < 1 or check_every < 1 or hidden_dim < 1 or num_blocks < 1 or lag_steps < 1:
+            raise ValueError("epochs, batch_size, check_every, hidden_dim, num_blocks, and lag_steps must be positive")
         if state_noise_std < 0.0:
             raise ValueError("state_noise_std must be nonnegative")
         self.random_state = int(random_state)
@@ -112,6 +115,8 @@ class ResMLPWorldModel:
         self.check_every = int(check_every)
         self.patience = int(patience)
         self.projection_factory = projection_factory
+        self.use_history = bool(use_history)
+        self.lag_steps = int(lag_steps) if self.use_history else 1
 
         self.selected_epochs: int | None = None
         self.validation_curve: list[tuple[int, float]] = []
@@ -139,21 +144,43 @@ class ResMLPWorldModel:
         states = np.asarray(train.states, dtype=float)
         actions = np.asarray(train.actions, dtype=float)
         disturbances = np.asarray(train.disturbances, dtype=float)
-        features = np.concatenate([actions, disturbances, states[:, :-1, :]], axis=-1)
+        step_features = np.concatenate([actions, disturbances, states[:, :-1, :]], axis=-1)
         deltas = states[:, 1:, :] - states[:, :-1, :]
 
         state_dim = int(states.shape[-1])
-        in_dim = int(features.shape[-1])
-        self.x_mean = features.mean(axis=(0, 1))
-        self.x_std = np.maximum(features.std(axis=(0, 1)), 1e-6)
+        step_dim = int(step_features.shape[-1])
+        u_dim = step_dim - state_dim
+
+        if self.use_history and self.lag_steps > 1:
+            if train.measured_history is None:
+                raise ValueError("ResMLPWorldModel with use_history=True requires measured_history")
+            hist = np.asarray(train.measured_history, dtype=float)
+            combined_x = np.concatenate([hist, step_features], axis=1)
+            self.x_mean = combined_x.mean(axis=(0, 1))
+            self.x_std = np.maximum(combined_x.std(axis=(0, 1)), 1e-6)
+            step_scaled = (step_features - self.x_mean) / self.x_std
+            hist_scaled = (hist - self.x_mean) / self.x_std
+            windowed = build_lag_windows(step_scaled, hist_scaled, self.lag_steps)
+            in_dim = int(windowed.shape[-1])
+            x_flat = windowed.reshape(-1, in_dim).astype(np.float32)
+        else:
+            self.x_mean = step_features.mean(axis=(0, 1))
+            self.x_std = np.maximum(step_features.std(axis=(0, 1)), 1e-6)
+            in_dim = step_dim
+            x_flat = ((step_features - self.x_mean) / self.x_std).reshape(-1, in_dim).astype(np.float32)
+
         self.y_mean = deltas.mean(axis=(0, 1))
         self.y_std = np.maximum(deltas.std(axis=(0, 1)), 1e-6)
-
-        x_flat = ((features - self.x_mean) / self.x_std).reshape(-1, in_dim).astype(np.float32)
         y_flat = ((deltas - self.y_mean) / self.y_std).reshape(-1, state_dim).astype(np.float32)
         x_tensor = torch_mod.tensor(x_flat)
         y_tensor = torch_mod.tensor(y_flat)
         n_transitions = int(x_tensor.shape[0])
+
+        # Mask of state columns inside the flattened lag window so noise only perturbs states.
+        state_col_mask = np.zeros(in_dim, dtype=np.float32)
+        for slot in range(self.lag_steps):
+            state_col_mask[slot * step_dim + u_dim : (slot + 1) * step_dim] = 1.0
+        state_mask_t = torch_mod.tensor(state_col_mask)
 
         net = _ResMLPNet(in_dim, state_dim, hidden_dim=self.hidden_dim, num_blocks=self.num_blocks)
         optimizer = torch_mod.optim.AdamW(net.parameters(), lr=self.learning_rate, weight_decay=self.weight_decay)
@@ -170,8 +197,8 @@ class ResMLPWorldModel:
                 idx = perm[start : start + self.batch_size]
                 xb = x_tensor[idx]
                 if self.state_noise_std > 0.0:
-                    noise = torch_mod.randn(xb.shape[0], state_dim, generator=generator) * self.state_noise_std
-                    xb = torch_mod.cat([xb[:, :-state_dim], xb[:, -state_dim:] + noise], dim=-1)
+                    noise = torch_mod.randn(xb.shape, generator=generator) * (self.state_noise_std * state_mask_t)
+                    xb = xb + noise
                 optimizer.zero_grad()
                 pred = net(xb)
                 loss = torch_mod.mean((pred - y_tensor[idx]) ** 2)
@@ -213,8 +240,10 @@ class ResMLPWorldModel:
         disturbances: np.ndarray,
         history: np.ndarray | None = None,
     ) -> np.ndarray:
-        del history
-        rolled = self.predict_rollouts(initial_state[None, :], actions[None, :, :], disturbances[None, :, :])
+        hist_b = None if history is None else np.asarray(history, dtype=float)[None, :, :]
+        rolled = self.predict_rollouts(
+            initial_state[None, :], actions[None, :, :], disturbances[None, :, :], history=hist_b
+        )
         return rolled[0]
 
     def predict_rollouts(
@@ -248,10 +277,28 @@ class ResMLPWorldModel:
         states = np.empty((batch, horizon + 1, state_dim), dtype=float)
         states[:, 0, :] = initial_states
         cur = initial_states
+        step_dim = u_dim + state_dim
+        buf = None
+        if self.use_history and self.lag_steps > 1:
+            if history is None:
+                raise ValueError("ResMLPWorldModel with use_history=True requires history")
+            hist = np.asarray(history, dtype=float)
+            if hist.shape[1] < self.lag_steps - 1 or hist.shape[2] != step_dim:
+                raise ValueError(
+                    f"history must have shape ({batch}, >={self.lag_steps - 1}, {step_dim}), got {hist.shape}"
+                )
+            hist_scaled = ((hist[:, -(self.lag_steps - 1) :, :] - self.x_mean) / self.x_std).astype(np.float32)
+            buf = torch_mod.empty((batch, self.lag_steps, step_dim), dtype=torch_mod.float32)
+            buf[:, :-1, :] = torch_mod.tensor(hist_scaled)
         with torch_mod.no_grad():
             for time in range(horizon):
                 s_scaled = torch_mod.tensor(((cur - s_mean) / s_std).astype(np.float32))
-                xb = torch_mod.cat([u_scaled[:, time, :], s_scaled], dim=-1)
+                step_x = torch_mod.cat([u_scaled[:, time, :], s_scaled], dim=-1)
+                if buf is not None:
+                    buf[:, -1, :] = step_x
+                    xb = buf.reshape(batch, self.lag_steps * step_dim)
+                else:
+                    xb = step_x
                 delta = self.net(xb).numpy().astype(float) * self.y_std + self.y_mean
                 raw = cur + delta
                 if noise is not None:
@@ -260,6 +307,8 @@ class ResMLPWorldModel:
                     raw = np.asarray(project(time, raw), dtype=float)
                 states[:, time + 1, :] = raw
                 cur = raw
+                if buf is not None:
+                    buf[:, :-1, :] = buf[:, 1:, :].clone()
         return states
 
     def predict_rollout_samples(

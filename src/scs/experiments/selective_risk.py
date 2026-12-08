@@ -162,6 +162,7 @@ def label_free_event_risk_score(
     test_finite: np.ndarray,
     cal_member_peaks: np.ndarray | None = None,
     test_member_peaks: np.ndarray | None = None,
+    channel_scales: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Label-free event risk scores (lower = safer; non-finite -> ``+inf``) and per-channel scales.
 
@@ -185,8 +186,13 @@ def label_free_event_risk_score(
         cal_scale = cal_spread + spread_floor[None, :]
         test_scale = test_spread + spread_floor[None, :]
     else:
-        cal_scale = np.broadcast_to(np.maximum(lim[None, :], 1e-6), cal_pred.shape).copy()
-        test_scale = np.broadcast_to(np.maximum(lim[None, :], 1e-6), test_pred.shape).copy()
+        base_scale = (
+            np.maximum(np.asarray(channel_scales, dtype=float), 1e-6)
+            if channel_scales is not None
+            else np.maximum(lim, 1e-6)
+        )
+        cal_scale = np.broadcast_to(base_scale[None, :], cal_pred.shape).copy()
+        test_scale = np.broadcast_to(base_scale[None, :], test_pred.shape).copy()
 
     cal_ratio = np.abs(cal_pred - lim[None, :]) / np.maximum(cal_scale, 1e-12)
     test_ratio = np.abs(test_pred - lim[None, :]) / np.maximum(test_scale, 1e-12)

@@ -94,6 +94,33 @@ def validate_history(history: np.ndarray | None, batch_size: int) -> None:
         raise ValueError("history contains non-finite values")
 
 
+def build_lag_windows(step_features: np.ndarray, history: np.ndarray, lag_steps: int) -> np.ndarray:
+    """Assemble causal delay-embedded windows ``(B, T, lag_steps * F)`` from ``history`` and ``step_features``.
+
+    ``history`` has shape ``(B, H, F)`` (with ``H >= lag_steps - 1``) using the same
+    ``[actions, disturbances, states]`` feature order as ``step_features`` ``(B, T, F)``.
+    The rightmost slot in each window is the current timestep ``t``.
+    """
+    steps = np.asarray(step_features, dtype=float)
+    hist = np.asarray(history, dtype=float)
+    lag = int(lag_steps)
+    if lag < 1:
+        raise ValueError("lag_steps must be >= 1")
+    if steps.ndim != 3 or hist.ndim != 3:
+        raise ValueError("step_features and history must be 3D arrays (B, T, F)")
+    if steps.shape[0] != hist.shape[0] or steps.shape[2] != hist.shape[2]:
+        raise ValueError(f"history shape {hist.shape} incompatible with step_features {steps.shape}")
+    if lag == 1:
+        return steps
+    if hist.shape[1] < lag - 1:
+        raise ValueError(f"history window {hist.shape[1]} is shorter than lag_steps - 1 ({lag - 1})")
+    prefix = hist[:, -(lag - 1) :, :]
+    seq = np.concatenate([prefix, steps], axis=1)  # (B, T + lag - 1, F)
+    win = np.lib.stride_tricks.sliding_window_view(seq, lag, axis=1)  # (B, T, F, lag)
+    win = np.transpose(win, (0, 1, 3, 2))  # (B, T, lag, F)
+    return np.ascontiguousarray(win.reshape(steps.shape[0], steps.shape[1], lag * steps.shape[2]))
+
+
 def rollout_from_delta(
     delta_batch,
     initial_states: np.ndarray,

@@ -58,6 +58,7 @@ class LSTMWorldModel:
         check_every: int = 5,
         patience: int = 3,
         projection_factory=None,
+        use_history: bool = False,
     ) -> None:
         if batch_trajectories < 1 or chunk_length < 1 or check_every < 1 or epochs < 1:
             raise ValueError("epochs, batch_trajectories, chunk_length, and check_every must be positive")
@@ -67,6 +68,7 @@ class LSTMWorldModel:
         self.check_every = int(check_every)
         self.patience = int(patience)
         self.projection_factory = projection_factory
+        self.use_history = bool(use_history)
         self.selected_epochs: int | None = None
         self.validation_curve: list[tuple[int, float]] = []
         self.batch_trajectories = int(batch_trajectories)
@@ -103,8 +105,22 @@ class LSTMWorldModel:
             train = subset_batch(train, fit_rows)
             stopper = EarlyStopping(self.patience)
         features, targets = _sequence_tensors(train)
-        self.x_mean = features.mean(axis=(0, 1))
-        self.x_std = np.maximum(features.std(axis=(0, 1)), 1e-6)
+        hist_tensor = None
+        if self.use_history:
+            if train.measured_history is None:
+                raise ValueError("LSTMWorldModel with use_history=True requires measured_history")
+            hist = np.asarray(train.measured_history, dtype=float)
+            if hist.shape[2] != features.shape[2]:
+                raise ValueError(
+                    f"measured_history last dim ({hist.shape[2]}) must match [actions, disturbances, states] ({features.shape[2]})"
+                )
+            combined_x = np.concatenate([hist, features], axis=1)
+            self.x_mean = combined_x.mean(axis=(0, 1))
+            self.x_std = np.maximum(combined_x.std(axis=(0, 1)), 1e-6)
+            hist_tensor = torch.tensor((hist - self.x_mean) / self.x_std, dtype=torch.float32)
+        else:
+            self.x_mean = features.mean(axis=(0, 1))
+            self.x_std = np.maximum(features.std(axis=(0, 1)), 1e-6)
         state_dim = int(targets.shape[-1])
         deltas = targets - np.asarray(train.states, dtype=float)[:, :-1, :]
         self.y_mean = deltas.mean(axis=(0, 1))
@@ -141,6 +157,8 @@ class LSTMWorldModel:
                 for first in range(0, length, self.chunk_length):
                     stop = min(first + self.chunk_length, length)
                     optimizer.zero_grad()
+                    if first == 0 and hist_tensor is not None:
+                        _, (hidden, cell) = net.lstm(hist_tensor[choice], (hidden, cell))
                     output, (hidden, cell) = net.lstm(x_tensor[choice, first:stop], (hidden, cell))
                     loss = loss_fn(net.fc(output), y_tensor[choice, first:stop])
                     loss.backward()
@@ -167,7 +185,11 @@ class LSTMWorldModel:
             self.selected_epochs = self.epochs
         net.eval()
         with torch.no_grad():
-            output, _state = net.lstm(x_tensor)
+            if hist_tensor is not None:
+                _, init_state = net.lstm(hist_tensor)
+                output, _state = net.lstm(x_tensor, init_state)
+            else:
+                output, _state = net.lstm(x_tensor)
             predicted = net.fc(output).numpy()
         restored = predicted * self.y_std + self.y_mean
         residual = deltas.reshape(-1, deltas.shape[-1]) - restored.reshape(-1, restored.shape[-1])
@@ -181,8 +203,10 @@ class LSTMWorldModel:
         disturbances: np.ndarray,
         history: np.ndarray | None = None,
     ) -> np.ndarray:
-        del history
-        rolled = self.predict_rollouts(initial_state[None, :], actions[None, :, :], disturbances[None, :, :])
+        hist_b = None if history is None else np.asarray(history, dtype=float)[None, :, :]
+        rolled = self.predict_rollouts(
+            initial_state[None, :], actions[None, :, :], disturbances[None, :, :], history=hist_b
+        )
         return rolled[0]
 
     def predict_rollouts(
@@ -222,6 +246,14 @@ class LSTMWorldModel:
         cell = torch.zeros(self.net.num_layers, batch, self.net.hidden_dim)
         previous = torch.tensor(self._scale_state(initial_states).astype(np.float32))
         with torch.no_grad():
+            if self.use_history:
+                if history is None:
+                    raise ValueError("LSTMWorldModel with use_history=True requires history")
+                hist = np.asarray(history, dtype=float)
+                if hist.shape[2] != self.x_mean.shape[0]:
+                    raise ValueError(f"history feature dim {hist.shape[2]} != expected {self.x_mean.shape[0]}")
+                hist_scaled = torch.tensor(((hist - self.x_mean) / self.x_std).astype(np.float32))
+                _, (hidden, cell) = self.net.lstm(hist_scaled, (hidden, cell))
             for time in range(horizon):
                 (hidden, cell), step = self.net.step((hidden, cell), controls[:, time], exogenous[:, time], previous)
                 raw = states[:, time, :] + step.numpy().astype(float) * self.y_std + self.y_mean

@@ -22,4 +22,6 @@ results/ci_*/
 results/custom_model_example/
 results/v3/bsm1_pretest/*.npz
 results/v3/bsm1_stage_b_cache/
+results/v3/uva_padova_cache/
+results/v3/pybamm_cache/
 results/v4/hopper_spike_cache/

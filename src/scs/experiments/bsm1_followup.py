@@ -197,10 +197,17 @@ def evaluate_selective_risk_methods(
     alpha: float = 0.10,
     delta: float = 0.10,
     seed: int = 0,
+    directions: np.ndarray | None = None,
+    channel_scales: np.ndarray | None = None,
+    exog_dim: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Evaluate all 7 selective-risk abstention methods across pooled ``all`` and each shift split."""
-    cal_bad = bad_event_from_peaks(cal_true_peaks, cal_pred_peaks, limits, finite_mask=cal_finite)
-    test_bad = bad_event_from_peaks(test_true_peaks, test_pred_peaks, limits, finite_mask=test_finite)
+    """Evaluate all 8 selective-risk abstention methods across pooled ``all`` and each shift split."""
+    cal_bad = bad_event_from_peaks(
+        cal_true_peaks, cal_pred_peaks, limits, finite_mask=cal_finite, directions=directions
+    )
+    test_bad = bad_event_from_peaks(
+        test_true_peaks, test_pred_peaks, limits, finite_mask=test_finite, directions=directions
+    )
 
     # Label-free risk score for RCPS and LTT (zero calibration label dependence -> exact finite-sample validity).
     cal_scores, test_scores, cal_scale, test_scale = label_free_event_risk_score(
@@ -211,6 +218,7 @@ def evaluate_selective_risk_methods(
         test_finite=test_finite,
         cal_member_peaks=cal_member_peaks,
         test_member_peaks=test_member_peaks,
+        channel_scales=channel_scales,
     )
 
     # Unweighted simultaneous Bonferroni split conformal (baseline from event_aware.py).
@@ -224,6 +232,8 @@ def evaluate_selective_risk_methods(
         cal_member_peaks=cal_member_peaks,
         test_member_peaks=test_member_peaks,
         alpha=alpha,
+        directions=directions,
+        channel_scales=channel_scales,
     )
     bonf_accept_all = np.asarray(base_meta["conformal_accept"], dtype=bool)
 
@@ -250,10 +260,9 @@ def evaluate_selective_risk_methods(
     ltt_bonf_lam, _ = ltt_conditional_far(cal_scores, cal_bad, alpha=alpha, delta=delta, procedure="bonferroni")
     ltt_bonf_accept_all = test_finite & (test_scores <= ltt_bonf_lam)
 
-    # Use the 8 exogenous intervention/disturbance covariates (actions + influent) for covariate-shift ratios
-    # so density ratios measure physical shift rather than weekday/weekend initial-state timestamps.
-    exog_dim = min(8, int(cal_covariates.shape[1]))
-    cal_exog = cal_covariates[:, :exog_dim]
+    # Exogenous intervention/disturbance covariates for density ratios (default first 8 cols for BSM1).
+    use_exog_dim = min(8, int(cal_covariates.shape[1])) if exog_dim is None else min(int(exog_dim), int(cal_covariates.shape[1]))
+    cal_exog = cal_covariates[:, :use_exog_dim]
 
     split_names = sorted({str(s) for s in test_split_labels.tolist()})
     rows: list[dict[str, Any]] = []
@@ -265,7 +274,7 @@ def evaluate_selective_risk_methods(
         sub_fin = test_finite[mask]
         sub_scale = test_scale[mask]
         sub_scores = test_scores[mask]
-        sub_exog = test_covariates[mask, :exog_dim]
+        sub_exog = test_covariates[mask, :use_exog_dim]
         n_split = int(len(sub_bad))
 
         # Cross-fitted covariate density ratio strictly from unlabeled exogenous covariates.
@@ -812,9 +821,11 @@ def summarize_bsm1_followup(
         provenance = {
             "git_commit": str(selective_df["git_commit"].iloc[0]),
             "git_dirty": bool(selective_df["git_dirty"].iloc[0]),
-            "stage_b_git_commit": str(selective_df["stage_b_git_commit"].iloc[0]),
-            "stage_b_protocol_sha256": str(selective_df["stage_b_protocol_sha256"].iloc[0]),
         }
+        if "stage_b_git_commit" in selective_df.columns:
+            provenance["stage_b_git_commit"] = str(selective_df["stage_b_git_commit"].iloc[0])
+        if "stage_b_protocol_sha256" in selective_df.columns:
+            provenance["stage_b_protocol_sha256"] = str(selective_df["stage_b_protocol_sha256"].iloc[0])
 
     return {
         "label": "post_freeze_option3_followup",
