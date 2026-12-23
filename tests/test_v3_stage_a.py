@@ -9,12 +9,12 @@ import pytest
 import yaml
 
 from scs.experiments.v3 import (
-    _relative_margin,
     bootstrap_interval,
     eligibility_table,
     load_v3_config,
     run_v3_stage,
 )
+from scs.metrics.selective import relative_margin
 from scs.models.linear_narx import LinearNARXModel
 from scs.systems.base import TrajectoryBatch
 
@@ -102,8 +102,8 @@ def test_eligibility_refuses_a_judge_test_split() -> None:
 
 
 def test_relative_margin_is_undefined_when_random_far_is_zero() -> None:
-    assert math.isnan(_relative_margin(0.1, 0.0))
-    assert _relative_margin(0.1, 0.2) == pytest.approx(0.5)
+    assert math.isnan(relative_margin(0.1, 0.0))
+    assert relative_margin(0.1, 0.2) == pytest.approx(0.5)
 
 
 def test_one_seed_does_not_produce_an_interval() -> None:

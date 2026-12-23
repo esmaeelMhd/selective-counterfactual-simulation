@@ -29,17 +29,10 @@ import numpy as np
 import pandas as pd
 
 from scs.experiments.registry import load_event_config, make_model_for_config, split_role
-from scs.experiments.v3 import (
-    _fit_models_across_seeds_parallel,
-    _relative_margin,
-    _sanitize_risk_scores,
-    _tie_aware_risk_curve,
-    bootstrap_interval,
-    load_v3_config,
-    run_metadata,
-)
+from scs.experiments.v3 import bootstrap_interval, load_v3_config, run_metadata
+from scs.metrics.selective import relative_margin, sanitize_risk_scores, tie_aware_risk_curve
 from scs.models.base import predict_rollouts_compat
-from scs.parallel import resolve_workers
+from scs.parallel import fit_models_across_seeds_parallel, resolve_workers
 from scs.systems.bsm1 import (
     EFFLUENT_OFFSET,
     MEASURED_NAMES,
@@ -161,7 +154,7 @@ def compute_event_aware_scores(
     margin_score = -np.min(abs_margin / cal_rmse[None, :], axis=-1)
     margin_score = np.where(test_ok, margin_score, np.inf)
 
-    scores: dict[str, np.ndarray] = {"event_margin_only": _sanitize_risk_scores(margin_score)}
+    scores: dict[str, np.ndarray] = {"event_margin_only": sanitize_risk_scores(margin_score)}
 
     if cal_member_peaks is not None and test_member_peaks is not None:
         cal_spread = np.std(cal_member_peaks, axis=0)
@@ -172,7 +165,7 @@ def compute_event_aware_scores(
             else np.maximum(np.abs(limits), 1e-6)
         )
         eff_unc = np.max(test_spread / scale_denom[None, :], axis=-1)
-        scores["effluent_uncertainty_only"] = _sanitize_risk_scores(np.where(test_ok, eff_unc, np.inf))
+        scores["effluent_uncertainty_only"] = sanitize_risk_scores(np.where(test_ok, eff_unc, np.inf))
 
         if directions is None:
             votes = (test_member_peaks > limits[None, None, :]).mean(axis=0)
@@ -180,7 +173,7 @@ def compute_event_aware_scores(
             dirs = np.asarray(directions, dtype=float)
             votes = (dirs[None, None, :] * (test_member_peaks - limits[None, None, :]) > 0.0).mean(axis=0)
         vote_ent = np.max(binary_entropy(votes), axis=-1)
-        scores["event_vote_entropy"] = _sanitize_risk_scores(np.where(test_ok, vote_ent, np.inf))
+        scores["event_vote_entropy"] = sanitize_risk_scores(np.where(test_ok, vote_ent, np.inf))
 
         # Small floor relative to calibration spread avoids division blowup on near-constant channels.
         spread_floor = np.maximum(0.05 * np.median(cal_spread[cal_ok], axis=0), 1e-6)
@@ -199,7 +192,7 @@ def compute_event_aware_scores(
     half_width = q_cal[None, :] * test_scale
     conformal_ratio = abs_margin / np.maximum(half_width, 1e-12)
     min_ratio = np.where(test_ok, np.min(conformal_ratio, axis=-1), -np.inf)
-    scores["conformal_event_margin"] = _sanitize_risk_scores(-min_ratio)
+    scores["conformal_event_margin"] = sanitize_risk_scores(-min_ratio)
 
     conformal_accept = test_ok & (min_ratio > 1.0)
     meta = {
@@ -301,7 +294,7 @@ def run_stage_b_event_aware_diagnostic(
             for model in models.values():
                 model.fit(pretests[seed_int]["model_train"])
     else:
-        _fit_models_across_seeds_parallel(
+        fit_models_across_seeds_parallel(
             "B-event-aware",
             "bsm1",
             models_by_seed,
@@ -371,7 +364,7 @@ def run_stage_b_event_aware_diagnostic(
             )
 
             for judge_id, risk in scores.items():
-                curve = _tie_aware_risk_curve(bad_event, risk, coverages)
+                curve = tie_aware_risk_curve(bad_event, risk, coverages)
                 for row in curve.itertuples(index=False):
                     cov = float(row.coverage)
                     rand_far = random_far_by_cov[round(cov, 4)]
@@ -390,7 +383,7 @@ def run_stage_b_event_aware_diagnostic(
                             "false_accept_rate": float(row.false_accept_rate),
                             "random_far": rand_far,
                             "absolute_margin": margin,
-                            "relative_margin": _relative_margin(margin, rand_far),
+                            "relative_margin": relative_margin(margin, rand_far),
                             "bad_share": bad_share,
                             "accepted_count": int(row.accepted_count),
                             "n_scenarios": int(len(bad_event)),
@@ -513,7 +506,7 @@ def summarize_event_aware_results(
                 "mean_far": float(by_seed["far"].mean()),
                 "mean_random_far": mean_rand,
                 "mean_margin": mean_margin,
-                "mean_relative_margin": _relative_margin(mean_margin, mean_rand),
+                "mean_relative_margin": relative_margin(mean_margin, mean_rand),
                 "ci_low": float(lo),
                 "ci_high": float(hi),
             }
@@ -535,7 +528,7 @@ def summarize_event_aware_results(
                 "mean_far": float(by_seed["far"].mean()),
                 "mean_random_far": mean_rand,
                 "mean_margin": mean_margin,
-                "mean_relative_margin": _relative_margin(mean_margin, mean_rand),
+                "mean_relative_margin": relative_margin(mean_margin, mean_rand),
                 "ci_low": float(lo),
                 "ci_high": float(hi),
             }

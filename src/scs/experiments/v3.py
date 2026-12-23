@@ -7,7 +7,6 @@ stronger baselines.
 
 from __future__ import annotations
 
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import hashlib
 import math
 import subprocess
@@ -23,7 +22,7 @@ from sklearn.metrics import roc_auc_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from scs.data.schemas import load_batch, save_batch
+from scs.data.schemas import save_batch
 from scs.experiments.registry import (
     SIGNAL_COLUMNS,
     SIMPLE_RISK_COLUMN,
@@ -36,8 +35,9 @@ from scs.experiments.registry import (
     trajectory_bad_event,
     trajectory_event_flags,
 )
+from scs.metrics.selective import relative_margin, sanitize_risk_scores, tie_aware_risk_curve
 from scs.models.base import predict_rollouts_compat
-from scs.parallel import configure_worker_threads, resolve_workers
+from scs.parallel import fit_models_across_seeds_parallel, resolve_workers
 from scs.signals import available_signals
 from scs.validators.invariants import invariant_residual_score
 from scs.validators.repair import repair_amount_score
@@ -154,14 +154,6 @@ def _batch_disagreement(
         for right in predictions[left_index + 1 :]:
             distances.append(scaled_scenario_rmse(left, right, state_scale))
     return np.mean(np.stack(distances, axis=0), axis=0)
-
-
-def _support_scores(support: SupportDistance, actions: np.ndarray, disturbances: np.ndarray) -> np.ndarray:
-    if support.mean_ is None or support.std_ is None:
-        raise RuntimeError("support distance must be fit before scoring")
-    features = np.concatenate([actions, disturbances], axis=-1)
-    scaled = (features - support.mean_) / support.std_
-    return np.mean(np.linalg.norm(scaled, axis=-1), axis=1)
 
 
 def _rollout_and_uncertainty(
@@ -300,7 +292,7 @@ def _rollout_batch(
     if len(cohort) < 2:
         cohort = list(models)
     disagreement = _batch_disagreement([predictions[model_id] for model_id in cohort], state_scale=state_scale)
-    support_scores = _support_scores(support, batch.actions, batch.disturbances)
+    support_scores = support.score_arrays(batch.actions, batch.disturbances)
     true_events = [
         trajectory_bad_event(system_id, batch.states[index], event_config) for index in range(batch.n_trajectories)
     ]
@@ -429,12 +421,6 @@ def threshold_share_check(frame: pd.DataFrame, eligibility: pd.DataFrame, config
             )
 
 
-def _relative_margin(absolute: float, baseline_far: float) -> float:
-    if baseline_far > 0.0 and math.isfinite(baseline_far) and math.isfinite(absolute):
-        return float(absolute / baseline_far)
-    return float("nan")
-
-
 def _finite_signal_names(frame: pd.DataFrame) -> list[str]:
     names = []
     for name, column in SIMPLE_RISK_COLUMN.items():
@@ -444,50 +430,8 @@ def _finite_signal_names(frame: pd.DataFrame) -> list[str]:
     return names
 
 
-def _sanitize_risk_scores(scores: np.ndarray) -> np.ndarray:
-    """Map any non-finite test risk score (e.g. from a diverged rollout) to +inf (maximum risk)."""
-    values = np.asarray(scores, dtype=float)
-    return np.where(np.isfinite(values), values, np.inf)
-
-
-def _tie_aware_risk_curve(labels: np.ndarray, risk_scores: np.ndarray, coverages: list[float]) -> pd.DataFrame:
-    """Exact expected risk-coverage curve under uniform random tie-breaking at each coverage cutoff.
-
-    Permutation-invariant with respect to row order, so constant or quantized-rank scores
-    cannot exploit split ordering (such as ID rows preceding OOD rows). Non-finite risk scores
-    are treated as +inf (maximum risk, refused first).
-    """
-    labels = np.asarray(labels, dtype=bool)
-    scores = _sanitize_risk_scores(risk_scores)
-    n = len(labels)
-    if n == 0:
-        raise ValueError("at least one scenario required")
-    sorted_scores = np.sort(scores)
-    rows = []
-    for coverage in coverages:
-        count = min(max(int(math.ceil(float(coverage) * n)), 1), n)
-        cutoff = sorted_scores[count - 1]
-        below = scores < cutoff
-        equal = scores == cutoff
-        n_below = int(np.sum(below))
-        bad_below = float(np.sum(labels[below]))
-        remaining = count - n_below
-        n_equal = int(np.sum(equal))
-        bad_equal = float(np.sum(labels[equal]))
-        expected_bad = bad_below + (remaining * (bad_equal / n_equal) if n_equal > 0 and remaining > 0 else 0.0)
-        rows.append(
-            {
-                "coverage": float(coverage),
-                "accepted_count": count,
-                "false_accept_count": expected_bad,
-                "false_accept_rate": float(expected_bad / count),
-            }
-        )
-    return pd.DataFrame(rows)
-
-
 def _tie_aware_low_coverage_far(labels: np.ndarray, score: np.ndarray, coverages: list[float]) -> float:
-    return float(_tie_aware_risk_curve(labels, score, coverages)["false_accept_rate"].mean())
+    return float(tie_aware_risk_curve(labels, score, coverages)["false_accept_rate"].mean())
 
 
 def _signal_orientation_for(calibration: pd.DataFrame, column: str) -> int:
@@ -696,7 +640,7 @@ def result_rows_for_frame(frame: pd.DataFrame, config: dict[str, Any], eligibili
                 simple_name = _best_simple_baseline(model_calibration, coverages)
                 primary_scores = _fit_calibrated_ranker(model_calibration, model_test, coverages)
                 judge_scores = {
-                    name: _sanitize_risk_scores(model_test[f"risk_{name}"].to_numpy(dtype=float))
+                    name: sanitize_risk_scores(model_test[f"risk_{name}"].to_numpy(dtype=float))
                     for name in _finite_signal_names(model_calibration)
                 }
                 judge_scores[RANDOM_JUDGE] = model_test["risk_random_baseline"].to_numpy(dtype=float)
@@ -710,13 +654,13 @@ def result_rows_for_frame(frame: pd.DataFrame, config: dict[str, Any], eligibili
                     if ready:
                         judge_scores[guard_id] = _event_guarded_score_safe(model_calibration, model_test, list(inputs))
                 labels = model_test["bad_label"].to_numpy(dtype=bool)
-                random_curve = _tie_aware_risk_curve(labels, judge_scores[RANDOM_JUDGE], curve_coverages)
-                primary_curve = _tie_aware_risk_curve(labels, judge_scores[PRIMARY_JUDGE], curve_coverages)
-                simple_curve = _tie_aware_risk_curve(labels, judge_scores[simple_name], curve_coverages)
+                random_curve = tie_aware_risk_curve(labels, judge_scores[RANDOM_JUDGE], curve_coverages)
+                primary_curve = tie_aware_risk_curve(labels, judge_scores[PRIMARY_JUDGE], curve_coverages)
+                simple_curve = tie_aware_risk_curve(labels, judge_scores[simple_name], curve_coverages)
                 primary_far = {float(row.coverage): float(row.false_accept_rate) for row in primary_curve.itertuples(index=False)}
                 simple_far = {float(row.coverage): float(row.false_accept_rate) for row in simple_curve.itertuples(index=False)}
                 for judge_id, scores in judge_scores.items():
-                    curve = _tie_aware_risk_curve(labels, scores, curve_coverages)
+                    curve = tie_aware_risk_curve(labels, scores, curve_coverages)
                     for row, random_row in zip(curve.itertuples(index=False), random_curve.itertuples(index=False), strict=True):
                         absolute = float(random_row.false_accept_rate - row.false_accept_rate)
                         pieces.append(
@@ -734,7 +678,7 @@ def result_rows_for_frame(frame: pd.DataFrame, config: dict[str, Any], eligibili
                                 "false_accept_rate": float(row.false_accept_rate),
                                 "random_far": float(random_row.false_accept_rate),
                                 "absolute_margin": absolute,
-                                "relative_margin": _relative_margin(absolute, float(random_row.false_accept_rate)),
+                                "relative_margin": relative_margin(absolute, float(random_row.false_accept_rate)),
                                 "primary_far": primary_far[float(row.coverage)],
                                 "calibration_simple_far": simple_far[float(row.coverage)],
                                 "bad_share": float(np.mean(labels)),
@@ -801,7 +745,7 @@ def interval_table(results: pd.DataFrame, config: dict[str, Any]) -> pd.DataFram
             n_models = int(len(models))
             thin_models = int(((models["bad_share"] < edge) | (models["bad_share"] > 1.0 - edge)).sum())
         rel_mean = (
-            _relative_margin(mean_margin, float(group["random_far"].mean()))
+            relative_margin(mean_margin, float(group["random_far"].mean()))
             if "random_far" in group.columns
             else float("nan")
         )
@@ -923,11 +867,11 @@ def _guard_lines(results: pd.DataFrame, config: dict[str, Any] | None = None) ->
                     "primary_far": primary_far,
                     "calibration_simple_far": simple_far,
                     "margin_vs_primary": margin_primary,
-                    "rel_vs_primary": _relative_margin(margin_primary, primary_far),
+                    "rel_vs_primary": relative_margin(margin_primary, primary_far),
                     "ci_low_vs_primary": ci_low_p,
                     "ci_high_vs_primary": ci_high_p,
                     "margin_vs_calibration_simple": margin_simple,
-                    "rel_vs_simple": _relative_margin(margin_simple, simple_far),
+                    "rel_vs_simple": relative_margin(margin_simple, simple_far),
                     "ci_low_vs_simple": ci_low_s,
                     "ci_high_vs_simple": ci_high_s,
                     "room_for_q3": bool(
@@ -1254,87 +1198,6 @@ def _recompute_disagreement_rows(
         row["disagreement_score"] = float(disagreement_by_split[split][scenario_index])
 
 
-_FIT_TRAIN_CACHE: tuple[str, Any] | None = None
-
-
-def _init_fit_worker() -> None:
-    global _FIT_TRAIN_CACHE
-    configure_worker_threads(configure_torch=True)
-    _FIT_TRAIN_CACHE = None
-
-
-def _fit_model_task(
-    task: tuple[int, str, int | None, Any, str],
-) -> tuple[int, str, int | None, Any]:
-    global _FIT_TRAIN_CACHE
-    seed_int, model_id, member_idx, estimator, train_path = task
-    if _FIT_TRAIN_CACHE is None or _FIT_TRAIN_CACHE[0] != train_path:
-        _FIT_TRAIN_CACHE = (train_path, load_batch(train_path))
-    estimator.fit(_FIT_TRAIN_CACHE[1])
-    return seed_int, model_id, member_idx, estimator
-
-
-def _model_fit_priority(model_id: str) -> int:
-    if model_id == "recurrent_world":
-        return 0
-    if model_id in {"ensemble_lstm", "lstm_world"}:
-        return 1
-    if model_id in {"gradient_boosted_narx", "ensemble_mlp", "mlp_state_space"}:
-        return 2
-    return 3
-
-
-def _finalize_ensemble_model(model: Any, state_dim: int) -> None:
-    members = getattr(model, "members", None)
-    if members and hasattr(model, "residual_std"):
-        stds = [member.residual_std for member in members if getattr(member, "residual_std", None) is not None]
-        model.residual_std = np.mean(np.vstack(stds), axis=0) if stds else np.full(state_dim, 1e-5)
-
-
-def _fit_models_across_seeds_parallel(
-    stage: str,
-    system_id: str,
-    models_by_seed: dict[int, dict[str, Any]],
-    train_paths: dict[int, str],
-    state_dims: dict[int, int],
-    workers: int,
-) -> None:
-    tasks: list[tuple[int, int, str, int | None, Any, str]] = []
-    for seed_int, models in models_by_seed.items():
-        train_path = train_paths[seed_int]
-        for model_id, model in models.items():
-            priority = _model_fit_priority(model_id)
-            members = getattr(model, "members", None)
-            if isinstance(members, list) and members:
-                for member_idx, member in enumerate(members):
-                    tasks.append((priority, seed_int, model_id, member_idx, member, train_path))
-            else:
-                tasks.append((priority, seed_int, model_id, None, model, train_path))
-    if not tasks:
-        return
-    # Longest-processing-time first so long RSSM/LSTM fits start immediately across all cores.
-    tasks.sort(key=lambda item: (item[0], item[1], item[2], -1 if item[3] is None else item[3]))
-    payloads = [(seed_int, model_id, member_idx, estimator, train_path) for _, seed_int, model_id, member_idx, estimator, train_path in tasks]
-    n_procs = min(workers, len(payloads))
-    completed = 0
-    total = len(payloads)
-    with ProcessPoolExecutor(max_workers=n_procs, initializer=_init_fit_worker) as pool:
-        futures = [pool.submit(_fit_model_task, payload) for payload in payloads]
-        for future in as_completed(futures):
-            seed_int, model_id, member_idx, fitted = future.result()
-            if member_idx is None:
-                models_by_seed[seed_int][model_id] = fitted
-                label = model_id
-            else:
-                models_by_seed[seed_int][model_id].members[member_idx] = fitted
-                label = f"{model_id}[{member_idx}]"
-            completed += 1
-            print(f"stage {stage} {system_id} fitted {completed}/{total}: seed {seed_int} {label}", flush=True)
-    for seed_int, models in models_by_seed.items():
-        for model in models.values():
-            _finalize_ensemble_model(model, state_dims[seed_int])
-
-
 def _run_system_two_phase(
     system_id: str,
     config: dict[str, Any],
@@ -1455,7 +1318,7 @@ def _run_system_two_phase(
                         "held_test": held_test,
                     }
                 )
-            _fit_models_across_seeds_parallel(
+            fit_models_across_seeds_parallel(
                 stage,
                 system_id,
                 models_by_seed,

@@ -310,6 +310,44 @@ def effluent_limit_flags(states: np.ndarray, thresholds: dict[str, float]) -> di
     }
 
 
+def bsm1_exogenous_covariates(
+    actions: np.ndarray,
+    disturbances: np.ndarray,
+) -> np.ndarray:
+    """Extract exogenous intervention/disturbance covariates ``(N, 8)`` (actions + influent only).
+
+    Features: aerated reactor KLa means (3), influent flow mean/max/std (3), influent COD & S_NH means (2).
+    """
+    act = np.asarray(actions, dtype=float)
+    dist = np.asarray(disturbances, dtype=float)
+    if act.ndim != 3 or dist.ndim != 3 or act.shape[0] != dist.shape[0]:
+        raise ValueError("expected actions (N, T, Da) and disturbances (N, T, Dd) with matching N")
+    kla_mean = act[:, :, 2:].mean(axis=1)  # (N, 3)
+    flow = dist[:, :, FLOW_INDEX]  # (N, T)
+    flow_stats = np.column_stack([flow.mean(axis=1), flow.max(axis=1), flow.std(axis=1)])  # (N, 3)
+    influent_cod = dist[:, :, :7].sum(axis=-1).mean(axis=1)  # (N,)
+    influent_snh = dist[:, :, 9].mean(axis=1)  # (N,)
+    return np.column_stack([kla_mean, flow_stats, influent_cod, influent_snh])
+
+
+def bsm1_observable_covariates(
+    initial_states: np.ndarray,
+    actions: np.ndarray,
+    disturbances: np.ndarray,
+) -> np.ndarray:
+    """Extract observable scenario covariates ``(N, 13)`` strictly without future states or labels.
+
+    First 8 columns are ``bsm1_exogenous_covariates(actions, disturbances)`` followed by the
+    5 initial regulated effluent measurements at ``t = 0``.
+    """
+    s0 = np.asarray(initial_states, dtype=float)
+    if s0.ndim != 2 or s0.shape[0] != np.asarray(actions).shape[0]:
+        raise ValueError("initial_states must have shape (N, Ds) matching actions batch size")
+    exog = bsm1_exogenous_covariates(actions, disturbances)
+    init_eff = effluent_measurements(s0)  # (N, 5)
+    return np.column_stack([exog, init_eff])
+
+
 def _pack_state(plant: object) -> np.ndarray:
     parts = [getattr(plant, name) for name in ("y_out1", "y_out2", "y_out3", "y_out4", "y_out5", "ys_eff")]
     solids = getattr(plant, "ys_tss_internal", None)

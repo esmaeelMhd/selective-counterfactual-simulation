@@ -43,47 +43,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
-
-from scs.systems.bsm1 import FLOW_INDEX, effluent_measurements
-
-
-def bsm1_exogenous_covariates(
-    actions: np.ndarray,
-    disturbances: np.ndarray,
-) -> np.ndarray:
-    """Extract exogenous intervention/disturbance covariates ``(N, 8)`` (actions + influent only).
-
-    Features: aerated reactor KLa means (3), influent flow mean/max/std (3), influent COD & S_NH means (2).
-    """
-    act = np.asarray(actions, dtype=float)
-    dist = np.asarray(disturbances, dtype=float)
-    if act.ndim != 3 or dist.ndim != 3 or act.shape[0] != dist.shape[0]:
-        raise ValueError("expected actions (N, T, Da) and disturbances (N, T, Dd) with matching N")
-    kla_mean = act[:, :, 2:].mean(axis=1)  # (N, 3)
-    flow = dist[:, :, FLOW_INDEX]  # (N, T)
-    flow_stats = np.column_stack([flow.mean(axis=1), flow.max(axis=1), flow.std(axis=1)])  # (N, 3)
-    influent_cod = dist[:, :, :7].sum(axis=-1).mean(axis=1)  # (N,)
-    influent_snh = dist[:, :, 9].mean(axis=1)  # (N,)
-    return np.column_stack([kla_mean, flow_stats, influent_cod, influent_snh])
-
-
-def bsm1_observable_covariates(
-    initial_states: np.ndarray,
-    actions: np.ndarray,
-    disturbances: np.ndarray,
-) -> np.ndarray:
-    """Extract observable scenario covariates ``(N, 13)`` strictly without future states or labels.
-
-    First 8 columns are ``bsm1_exogenous_covariates(actions, disturbances)`` followed by the
-    5 initial regulated effluent measurements at ``t = 0``.
-    """
-    s0 = np.asarray(initial_states, dtype=float)
-    if s0.ndim != 2 or s0.shape[0] != np.asarray(actions).shape[0]:
-        raise ValueError("initial_states must have shape (N, Ds) matching actions batch size")
-    exog = bsm1_exogenous_covariates(actions, disturbances)
-    init_eff = effluent_measurements(s0)  # (N, 5)
-    return np.column_stack([exog, init_eff])
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 
 def kish_effective_sample_size(weights: np.ndarray) -> float:
@@ -97,6 +57,10 @@ def kish_effective_sample_size(weights: np.ndarray) -> float:
     return float((s1 * s1) / s2) if s2 > 0.0 else 0.0
 
 
+def _with_squares(z: np.ndarray) -> np.ndarray:
+    return np.hstack([z, z**2])
+
+
 def estimate_density_ratios(
     cal_features: np.ndarray,
     test_features: np.ndarray,
@@ -108,6 +72,9 @@ def estimate_density_ratios(
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
     """Cross-fitted likelihood ratio ``w(x) = p_test(x) / p_cal(x)`` via regularized logistic regression.
 
+    The classifier is logistic in ``[z, z**2]`` (``z`` = standardized covariates), so the log-ratio is a
+    diagonal quadratic: it detects variance/two-sided shifts (e.g. under- *and* over-dosing around
+    nominal) that leave first moments unchanged and are invisible to a linear log-ratio.
     Strictly unlabeled: uses only observable covariate arrays ``(N_cal, D)`` and ``(N_test, D)``.
     """
     x_cal = np.asarray(cal_features, dtype=float)
@@ -127,7 +94,9 @@ def estimate_density_ratios(
     for train_idx, val_idx in splitter.split(x_all, y_dom):
         clf = make_pipeline(
             StandardScaler(),
-            LogisticRegression(C=float(reg_c), max_iter=500, random_state=int(random_state)),
+            FunctionTransformer(_with_squares),
+            StandardScaler(),
+            LogisticRegression(C=float(reg_c), max_iter=1000, random_state=int(random_state)),
         )
         clf.fit(x_all[train_idx], y_dom[train_idx])
         oof_prob[val_idx] = clf.predict_proba(x_all[val_idx])[:, 1]
