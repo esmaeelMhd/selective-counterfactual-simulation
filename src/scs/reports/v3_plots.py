@@ -16,6 +16,12 @@ import pandas as pd
 from scs.experiments.v3 import bootstrap_interval, interval_table, load_v3_config
 
 
+def _pooled_cfar(rows: pd.DataFrame) -> float | None:
+    """Pooled conditional FAR ``sum(false accepts) / sum(accepts)`` over seeds; ``None`` if nothing accepted."""
+    n_acc = float(rows["accepted_count"].sum())
+    return float(rows["false_accept_count"].sum()) / n_acc if n_acc > 0 else None
+
+
 def _q3_guard_summary(results: pd.DataFrame, config: dict[str, Any]) -> dict[str, dict[str, float | bool]]:
     primary = results[(results["coverage_role"] == "primary") & (results["eligible"] == True)]
     guard_id = str(config.get("event_guard_on_bsm1", "event_guard_no_invariant"))
@@ -677,9 +683,9 @@ def build_followup_figure(
     for meth, _ in methods:
         l_sub = sel_df[(sel_df["model_id"] == "ensemble_lstm") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
         r_sub = sel_df[(sel_df["model_id"] == "ensemble_res_mlp") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
-        lstm_all_fars.append(float(l_sub["conditional_far"].dropna().mean()) if not l_sub["conditional_far"].dropna().empty else 0.0)
+        lstm_all_fars.append(_pooled_cfar(l_sub) or 0.0)
         lstm_all_covs.append(float(l_sub["coverage"].mean()))
-        res_all_fars.append(float(r_sub["conditional_far"].dropna().mean()) if not r_sub["conditional_far"].dropna().empty else 0.0)
+        res_all_fars.append(_pooled_cfar(r_sub) or 0.0)
         res_all_covs.append(float(r_sub["coverage"].mean()))
 
     bars_l = ax_b.bar(bx - w / 2, lstm_all_fars, w, label="ensemble_lstm", color="#1B9E77", zorder=3)
@@ -744,14 +750,10 @@ def build_followup_figure(
         vals, covs, empty_flags = [], [], []
         for sp, _ in splits:
             sub = sel_df[(sel_df["model_id"] == model_id) & (sel_df["split"] == sp) & (sel_df["method_id"] == meth)]
-            valid = sub["conditional_far"].dropna()
+            pooled = _pooled_cfar(sub)
             cov = float(sub["coverage"].mean())
-            if valid.empty:
-                vals.append(0.0)
-                empty_flags.append(True)
-            else:
-                vals.append(float(valid.mean()))
-                empty_flags.append(False)
+            vals.append(0.0 if pooled is None else pooled)
+            empty_flags.append(pooled is None)
             covs.append(cov)
         if meth == "coverage_adaptive_conformal":
             summary_c[f"{model_id}_rain_cond_far"] = vals[2]
@@ -779,7 +781,7 @@ def build_followup_figure(
             )
 
     ax_c.axhline(0.10, color="#C0392B", linestyle="--", linewidth=1.3, zorder=4, label="alpha = 0.10")
-    ax_c.set_title("(c) Per-Shift Conditional FAR (Bonf. vs. Cov-Adapt.)", fontweight="bold", pad=10)
+    ax_c.set_title("(c) Per-Shift Pooled Conditional FAR (Bonf. vs. Cov-Adapt.)", fontweight="bold", pad=10)
     ax_c.set_xticks(cx)
     ax_c.set_xticklabels([lbl for _, lbl in splits])
     ax_c.set_ylabel("Conditional FAR P(bad | accept)")
@@ -792,7 +794,7 @@ def build_followup_figure(
     fig.text(
         0.5,
         0.008,
-        "Post-freeze BSM1 follow-up (10 seeds, 2,000 test scenarios/seed; recurrent ensemble_lstm vs. Markovian ensemble_res_mlp; bar labels = test coverage %)",
+        "Post-freeze BSM1 follow-up (10 seeds, 2,000 test scenarios/seed; conditional FAR pooled over seeds; bar labels = mean test coverage %, abs. = no accepts on any seed)",
         ha="center",
         va="bottom",
         fontsize=7.6,
@@ -927,12 +929,11 @@ def build_multidomain_figure(
         for meth, _ in methods:
             ls_sub = sel_df[(sel_df["model_id"] == "ensemble_lstm") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
             rs_sub = sel_df[(sel_df["model_id"] == "ensemble_res_mlp") & (sel_df["split"] == "all") & (sel_df["method_id"] == meth)]
-            lv = ls_sub["conditional_far"].dropna()
-            rv = rs_sub["conditional_far"].dropna()
-            l_empty.append(lv.empty)
-            r_empty.append(rv.empty)
-            l_fars.append(0.0 if lv.empty else float(lv.mean()))
-            r_fars.append(0.0 if rv.empty else float(rv.mean()))
+            lv, rv = _pooled_cfar(ls_sub), _pooled_cfar(rs_sub)
+            l_empty.append(lv is None)
+            r_empty.append(rv is None)
+            l_fars.append(0.0 if lv is None else lv)
+            r_fars.append(0.0 if rv is None else rv)
             l_covs.append(float(ls_sub["coverage"].mean()))
             r_covs.append(float(rs_sub["coverage"].mean()))
 
@@ -986,7 +987,7 @@ def build_multidomain_figure(
     fig.text(
         0.5,
         0.007,
-        "10-seed cross-domain benchmark (4,400 test rollouts/seed across 3 physical domains; recurrent ensemble_lstm vs. Markovian ensemble_res_mlp; bar labels = test coverage %, abs. = safe abstention)",
+        "10-seed cross-domain benchmark (4,400 test rollouts/seed across 3 domains; conditional FAR pooled over seeds; bar labels = mean test coverage %, abs. = no accepts on any seed)",
         ha="center",
         va="bottom",
         fontsize=7.6,

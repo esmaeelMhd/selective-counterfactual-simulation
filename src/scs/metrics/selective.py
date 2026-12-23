@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -47,3 +49,51 @@ def risk_coverage_curve(
         )
     return pd.DataFrame(rows)
 
+
+
+def sanitize_risk_scores(scores: np.ndarray) -> np.ndarray:
+    """Map non-finite risk scores (e.g. diverged rollouts) to ``+inf`` so they are refused first."""
+    values = np.asarray(scores, dtype=float)
+    return np.where(np.isfinite(values), values, np.inf)
+
+
+def relative_margin(absolute: float, baseline_far: float) -> float:
+    if baseline_far > 0.0 and math.isfinite(baseline_far) and math.isfinite(absolute):
+        return float(absolute / baseline_far)
+    return float("nan")
+
+
+def tie_aware_risk_curve(labels: np.ndarray, risk_scores: np.ndarray, coverages: list[float]) -> pd.DataFrame:
+    """Exact expected risk-coverage curve under uniform random tie-breaking at each coverage cutoff.
+
+    ``labels``: ``(N,)`` bool, ``risk_scores``: ``(N,)`` (lower = accepted first). Permutation-invariant,
+    so constant or quantized scores cannot exploit row order. A constant score yields the exact
+    random-ranking expectation ``FAR = mean(labels)`` at every coverage.
+    """
+    labels = np.asarray(labels, dtype=bool)
+    scores = sanitize_risk_scores(risk_scores)
+    n = len(labels)
+    if n == 0:
+        raise ValueError("at least one scenario required")
+    sorted_scores = np.sort(scores)
+    rows = []
+    for coverage in coverages:
+        count = min(max(int(math.ceil(float(coverage) * n)), 1), n)
+        cutoff = sorted_scores[count - 1]
+        below = scores < cutoff
+        equal = scores == cutoff
+        n_below = int(np.sum(below))
+        bad_below = float(np.sum(labels[below]))
+        remaining = count - n_below
+        n_equal = int(np.sum(equal))
+        bad_equal = float(np.sum(labels[equal]))
+        expected_bad = bad_below + (remaining * (bad_equal / n_equal) if n_equal > 0 and remaining > 0 else 0.0)
+        rows.append(
+            {
+                "coverage": float(coverage),
+                "accepted_count": count,
+                "false_accept_count": expected_bad,
+                "false_accept_rate": float(expected_bad / count),
+            }
+        )
+    return pd.DataFrame(rows)

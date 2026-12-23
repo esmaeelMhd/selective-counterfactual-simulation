@@ -9,6 +9,7 @@ from scs.validators.invariants import invariant_residual_score
 from scs.validators.judges import JUDGE_IDS, compute_judge_score_frame, score_judge
 from scs.validators.repair import repair_amount_score
 from scs.validators.support import SupportDistance
+from scs.systems.base import TrajectoryBatch
 from scs.systems.two_tank import TwoTankSystem
 
 
@@ -56,3 +57,17 @@ def test_every_judge_returns_finite_score() -> None:
     scores = compute_judge_score_frame(df, JUDGE_IDS, seed=1)
     assert np.isfinite(scores.to_numpy(dtype=float)).all()
 
+
+
+def test_support_score_arrays_matches_per_trajectory_scores() -> None:
+    rng = np.random.default_rng(5)
+    train = TrajectoryBatch(
+        states=rng.normal(size=(6, 9, 2)), actions=rng.normal(size=(6, 8, 2)), disturbances=rng.normal(size=(6, 8, 3)),
+        scenario_type=["nominal"] * 6, split="model_train", system_id="toy",
+    )
+    support = SupportDistance()
+    support.fit(train)
+    act, dist = rng.normal(2.0, 1.0, size=(4, 8, 2)), rng.normal(size=(4, 8, 3))
+    batch_scores = support.score_arrays(act, dist)
+    assert batch_scores.shape == (4,)
+    assert np.allclose(batch_scores, [support.score(act[i], dist[i]) for i in range(4)])

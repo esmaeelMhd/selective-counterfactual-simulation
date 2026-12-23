@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scs.experiments.bsm1_followup import evaluate_selective_risk_methods
+from scs.experiments.multidomain import evaluate_selective_risk_methods
 from scs.experiments.event_aware import bad_event_from_peaks
 
 
@@ -93,3 +93,31 @@ def test_multidomain_uva_padova_smoke_end_to_end(tmp_path) -> None:
     assert len(elig) == 6
     sel = pd.read_csv(out["selective_risk"])
     assert sel["method_id"].nunique() == 8
+
+
+def test_constant_score_ranking_is_exact_random_expectation() -> None:
+    from scs.metrics.selective import tie_aware_risk_curve
+
+    labels = np.random.default_rng(3).random(997) < 0.27
+    curve = tie_aware_risk_curve(labels, np.zeros(len(labels)), [0.01, 0.05, 0.10, 0.50, 1.0])
+    assert np.allclose(curve["false_accept_rate"], labels.mean(), atol=1e-12)
+
+
+def test_summary_pools_conditional_far_and_counts_abstaining_seeds() -> None:
+    from scs.experiments.multidomain import summarize_benchmark
+
+    base = {"model_id": "m", "split": "all", "method_id": "c", "alpha": 0.10, "delta": 0.10, "n_scenarios": 100,
+            "split_bad_share": 0.3, "domain_auc": 0.5, "kish_ess": 50.0, "ess_fraction": 0.5, "ood_refused_fraction": 0.0}
+    # Seed 0: 1/2 bad (cFAR 0.5); seed 1: 1/98 bad; seed 2: abstains.
+    sel = pd.DataFrame([
+        {**base, "seed": 0, "accepted_count": 2, "false_accept_count": 1, "coverage": 0.02, "conditional_far": 0.5, "marginal_risk": 0.01},
+        {**base, "seed": 1, "accepted_count": 98, "false_accept_count": 1, "coverage": 0.98, "conditional_far": 1 / 98, "marginal_risk": 0.01},
+        {**base, "seed": 2, "accepted_count": 0, "false_accept_count": 0, "coverage": 0.0, "conditional_far": float("nan"), "marginal_risk": 0.0},
+    ])
+    elig = pd.DataFrame([{"model_id": "m", "family": "f", "id_rmse_mean": 0.1, "id_rmse_std": 0.0, "ctrl_rmse_mean": 0.2, "eligible": True}])
+    rank = pd.DataFrame([{"badness_target": "bad_event", "model_id": "m", "judge_id": "j", "coverage": 0.05,
+                          "absolute_margin": 0.1, "random_far": 0.3, "false_accept_rate": 0.2}])
+    out = summarize_benchmark(elig, rank, sel, bootstrap_samples=10)["selective_risk"]["m"]["all"]["c"]
+    assert out["pooled_conditional_far"] == pytest.approx(2 / 100)
+    assert out["mean_conditional_far"] == pytest.approx((0.5 + 1 / 98) / 2)
+    assert (out["seeds_with_accepts"], out["abstained_seeds"], out["cond_far_violation_seeds"]) == (2, 1, 1)

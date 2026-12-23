@@ -7,8 +7,6 @@ import pytest
 
 from scs.experiments.event_aware import bad_event_from_peaks, split_conformal_quantile
 from scs.experiments.selective_risk import (
-    bsm1_exogenous_covariates,
-    bsm1_observable_covariates,
     clopper_pearson_ucb,
     coverage_adaptive_conformal_accept,
     estimate_density_ratios,
@@ -22,7 +20,13 @@ from scs.experiments.selective_risk import (
     weighted_split_conformal_accept,
     weighted_split_conformal_quantiles,
 )
-from scs.systems.bsm1 import EFFLUENT_LIMITS, MEASURED_NAMES, STATE_DIM
+from scs.systems.bsm1 import (
+    EFFLUENT_LIMITS,
+    MEASURED_NAMES,
+    STATE_DIM,
+    bsm1_exogenous_covariates,
+    bsm1_observable_covariates,
+)
 
 LIMITS = np.array([EFFLUENT_LIMITS[name] for name in MEASURED_NAMES], dtype=float)
 
@@ -241,7 +245,7 @@ def test_label_free_event_risk_score_monotonicity_and_nonfinite_handling() -> No
 
 
 def test_evaluate_selective_risk_methods_outputs_all_methods_and_splits() -> None:
-    from scs.experiments.bsm1_followup import evaluate_selective_risk_methods
+    from scs.experiments.multidomain import evaluate_selective_risk_methods
 
     rng = np.random.default_rng(707)
     n_cal, n_test = 160, 200
@@ -270,6 +274,7 @@ def test_evaluate_selective_risk_methods_outputs_all_methods_and_splits() -> Non
         test_covariates=test_cov,
         test_split_labels=test_splits,
         limits=LIMITS,
+        exog_dim=8,
         alpha=0.10,
         delta=0.10,
         seed=0,
@@ -324,3 +329,17 @@ def test_max_channel_and_coverage_adaptive_conformal_validity() -> None:
     assert bsm1_exogenous_covariates(np.zeros((3, 5, 5)), np.zeros((3, 5, 21))).shape == (3, 8)
 
 
+
+
+def test_density_ratio_detects_symmetric_two_sided_shift() -> None:
+    # Test covariates sit at +/-2 sd around the calibration mean: first moments match, so a
+    # log-ratio linear in x cannot separate them; the quadratic term must.
+    rng = np.random.default_rng(909)
+    x_cal = rng.normal(0.0, 0.3, size=(300, 3))
+    signs = rng.choice([-1.0, 1.0], size=(300, 1))
+    x_test = np.hstack([signs * 2.0 + rng.normal(0.0, 0.3, size=(300, 1)), rng.normal(0.0, 0.3, size=(300, 2))])
+    assert abs(float(x_test[:, 0].mean())) < 0.3
+    cal_w, test_w, diag = estimate_density_ratios(x_cal, x_test, random_state=0)
+    assert diag["domain_auc"] > 0.95
+    assert np.isfinite(cal_w).all() and np.isfinite(test_w).all() and (cal_w > 0).all()
+    assert float(np.median(test_w)) > 10.0 * float(np.median(cal_w))
